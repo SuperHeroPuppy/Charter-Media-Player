@@ -1,2 +1,8 @@
 build/
 *.o
+
+# Local Linux desktop test harness.
+.dockerignore
+desktop/
+scripts/run-desktop.ps1
+scripts/stop-desktop.ps1

@@ -1,22 +1,36 @@
 #include <gtk/gtk.h>
 #include "charter_gapi_core.h"
 
+static char *css_color(CGapiColor color) {
+    return g_strdup_printf("#%02x%02x%02x", color.red, color.green, color.blue);
+}
+
 static void install_gapi_palette(void) {
     CGapiPalette palette = cgapi_palette_default_dark();
+    char *background = css_color(palette.background);
+    char *surface = css_color(palette.surface);
+    char *accent = css_color(palette.accent);
+    char *text = css_color(palette.text);
     char *css = g_strdup_printf(
-        "window { background-color: #%02x%02x%02x; color: #%02x%02x%02x; } "
-        "list { background-color: #%02x%02x%02x; } "
-        "button.suggested-action { background-color: #%02x%02x%02x; }",
-        palette.background.red, palette.background.green, palette.background.blue,
-        palette.text.red, palette.text.green, palette.text.blue,
-        palette.surface.red, palette.surface.green, palette.surface.blue,
-        palette.accent.red, palette.accent.green, palette.accent.blue);
+        "window { background-color: %s; color: %s; } "
+        "headerbar { background-color: %s; background-image: none; color: %s; } "
+        "headerbar label { color: %s; } "
+        "list { background-color: %s; } "
+        "list row label { color: %s; } "
+        "list row:selected { background-color: %s; } "
+        "list row:selected label { color: #111111; } "
+        "button.suggested-action { background-color: %s; background-image: none; color: #111111; }",
+        background, text, surface, text, text, surface, text, accent, accent);
     GtkCssProvider *provider = gtk_css_provider_new();
     gtk_css_provider_load_from_string(provider, css);
     gtk_style_context_add_provider_for_display(gdk_display_get_default(),
         GTK_STYLE_PROVIDER(provider), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     g_object_unref(provider);
     g_free(css);
+    g_free(background);
+    g_free(surface);
+    g_free(accent);
+    g_free(text);
 }
 
 typedef struct {
@@ -165,6 +179,7 @@ static void on_activate(GtkApplication *application, gpointer data) {
     gtk_widget_set_hexpand(app->video, TRUE);
     gtk_widget_set_vexpand(app->video, TRUE);
     gtk_paned_set_end_child(GTK_PANED(paned), app->video);
+    gtk_paned_set_position(GTK_PANED(paned), metrics.sidebar_width);
     gtk_window_set_child(GTK_WINDOW(app->window), paned);
     g_signal_connect(app->library, "row-activated", G_CALLBACK(on_row_activated), app);
     load_library(app);
