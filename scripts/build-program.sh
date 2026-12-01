@@ -9,7 +9,7 @@ windres resources/CharterMediaPlayer.rc -I resources -O coff -o build/CharterMed
 
 gcc src/main.c components/CharterGAPI/src/charter_gapi.c components/CharterGAPI/src/charter_gapi_core.c build/CharterMediaPlayer_resources.o \
     -Isrc -Iresources -Icomponents/CharterGAPI/include -O2 -std=c11 -Wall -Wextra -Wpedantic -municode -mwindows \
-    -lgdi32 -lcomctl32 -lshell32 -lole32 -loleaut32 -luuid -lwinmm -ldwmapi -luxtheme -lurlmon -lmfplat -lmfreadwrite -lmfplay -lmfuuid -lpropsys -lmsimg32 -ladvapi32 -lcomdlg32 \
+    -lgdi32 -lcomctl32 -lshell32 -lole32 -loleaut32 -luuid -lwinmm -ldwmapi -luxtheme -lurlmon -lmfplat -lmfreadwrite -lmfplay -lmfuuid -lpropsys -lmsimg32 -ladvapi32 -lcomdlg32 -lws2_32 -liphlpapi -lbcrypt \
     -o build/CharterMediaPlayer.exe
 
 rm -f build/CharterMediaPlayer_resources.o

@@ -13,12 +13,14 @@
 #include "downloads.inc.c"
 #include "matching.inc.c"
 #include "library.inc.c"
+#include "library_sync.inc.c"
 #include "video.inc.c"
 #include "discord_art.inc.c"
 #include "playback.inc.c"
 #include "media_keys.inc.c"
 #include "app_lifecycle.inc.c"
 #include "ui_controls.inc.c"
+#include "sync_ui.inc.c"
 #include "ui_shell.inc.c"
 #include "standalone.inc.c"
 
@@ -154,6 +156,12 @@ static BOOL register_classes(void) {
     wc.hCursor = LoadCursor(NULL, IDC_ARROW);
     wc.hbrBackground = NULL;
     wc.lpszClassName = PLAYLIST_DIALOG_CLASS;
+    if (!RegisterClassExW(&wc)) return FALSE;
+
+    wc.lpfnWndProc = sync_dialog_proc;
+    wc.lpszClassName = SYNC_DIALOG_CLASS;
+    wc.hIcon = g_app_icon;
+    wc.hIconSm = g_app_icon_small;
     if (!RegisterClassExW(&wc)) return FALSE;
 
     ZeroMemory(&wc, sizeof(wc));
@@ -340,6 +348,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prev, PWSTR cmd_line, int show
 
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {
+        if (g_sync_window && IsDialogMessageW(g_sync_window, &msg)) continue;
         /* Keep the video-window shortcuts working when one of its child
            controls (for example the seek bar) owns keyboard focus. */
         if (g_video_window && IsWindowVisible(g_video_window) &&

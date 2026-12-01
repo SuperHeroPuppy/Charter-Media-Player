@@ -281,6 +281,7 @@ static void update_page_visibility(void) {
     cgapi_set_visible(g_discord_toggle, settings_overview ? SW_SHOW : SW_HIDE);
     cgapi_set_visible(g_discord_save, settings_overview ? SW_SHOW : SW_HIDE);
     cgapi_set_visible(g_migrate_storage, settings_overview ? SW_SHOW : SW_HIDE);
+    cgapi_set_visible(g_library_sync_button, settings_overview ? SW_SHOW : SW_HIDE);
     cgapi_set_visible(g_default_apps, settings_overview ? SW_SHOW : SW_HIDE);
     cgapi_set_visible(g_background_listening, settings_overview ? SW_SHOW : SW_HIDE);
     cgapi_set_visible(g_compact_minimize, settings_overview ? SW_SHOW : SW_HIDE);
@@ -462,6 +463,7 @@ static void create_ui(HWND hwnd) {
     g_discord_mode = make_button(hwnd, ID_DISCORD_MODE, L"Provided ID");
     g_discord_save = make_button(hwnd, ID_DISCORD_SAVE, L"Save & connect");
     g_migrate_storage = make_button(hwnd, ID_MIGRATE_STORAGE, L"Migrate & restart");
+    g_library_sync_button = make_button(hwnd, ID_LIBRARY_SYNC, L"Library synchronize");
     g_default_apps = make_button(hwnd, ID_DEFAULT_APPS, L"Choose defaults");
     g_background_listening = make_button(
         hwnd, ID_BACKGROUND_LISTENING, L"Background: Off");
@@ -675,6 +677,8 @@ static void layout_ui(HWND hwnd) {
                S(487), S(164), S(32));
     cgapi_layout_move(&layout, g_default_apps, right_card + settings_col_w - S(158),
                S(487), S(142), S(32));
+    cgapi_layout_move(&layout, g_library_sync_button, right_card + inner,
+               S(531), S(164), S(32));
 
     cgapi_layout_move(&layout, g_theme_back, content_left + inner, S(126), S(82), S(34));
     cgapi_layout_move(&layout, g_theme_save, content_right - inner - S(130), S(126),
@@ -826,16 +830,15 @@ static void paint_settings_overview(HDC dc, int content_left, int content_right)
                             storage.right - S(16), S(570) };
     draw_text_line(dc, g_migration_status, migration_info, g_font_small, C_TEXT_DIM,
                    DT_LEFT | DT_TOP | DT_WORDBREAK | DT_END_ELLIPSIS);
-    RECT windows_info = { windows.left + S(16), S(527),
-                          windows.right - S(16), S(548) };
-    draw_text_line(dc, L"Register media files, then choose Charter in Default Apps.",
-                   windows_info, g_font_small, C_TEXT_DIM,
-                   DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    RECT windows_info = { windows.left + S(190), S(528),
+                          windows.right - S(16), S(566) };
+    draw_text_line(dc, g_sync_status, windows_info, g_font_small, C_TEXT_DIM,
+                   DT_LEFT | DT_VCENTER | DT_WORDBREAK | DT_END_ELLIPSIS);
     wchar_t version[128];
     swprintf(version, ARRAY_LEN(version), L"%ls  |  %ls  |  Build %ls",
              APP_RELEASE_VERSION, APP_RELEASE_NAME, APP_BUILD_NUMBER);
-    RECT version_info = { windows.left + S(16), S(549),
-                          windows.right - S(16), S(571) };
+    RECT version_info = { windows.left + S(16), S(513),
+                          windows.right - S(16), S(531) };
     draw_text_line(dc, version, version_info, g_font_small, C_ACCENT,
                    DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 }
@@ -2419,6 +2422,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                 save_discord_settings_from_ui();
             } else if (id == ID_MIGRATE_STORAGE && code == BN_CLICKED) {
                 request_storage_migration();
+            } else if (id == ID_LIBRARY_SYNC && code == BN_CLICKED) {
+                sync_show_dialog();
             } else if (id == ID_DEFAULT_APPS && code == BN_CLICKED) {
                 if (register_media_file_handlers()) {
                     set_status(L"Charter is registered for supported media. Choose its defaults in Windows Settings.");
@@ -2649,6 +2654,11 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         case WM_APP_BACKGROUND_TRAY:
             handle_background_tray_message(lParam);
             return 0;
+
+        case WM_APP_SYNC_STATUS: {
+            sync_handle_status((int)wParam, (wchar_t *)lParam);
+            return 0;
+        }
 
         case WM_APP_LIBRARY_BATCH: {
             LibraryBatchResult *batch = (LibraryBatchResult *)lParam;
@@ -3069,6 +3079,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             return 0;
 
         case WM_DESTROY:
+            sync_stop_for_exit();
             stop_priority_media_keys();
             remove_background_tray_icon();
             KillTimer(hwnd, 1);

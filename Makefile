@@ -14,7 +14,7 @@ CFLAGS := -Isrc -Iresources -Icomponents/CharterGAPI/include -O2 -std=c11 -Wall 
 LDFLAGS := -municode -mwindows
 LDLIBS := -lgdi32 -lcomctl32 -lshell32 -lole32 -loleaut32 -luuid -lwinmm \
 	-ldwmapi -luxtheme -lurlmon -lmfplat -lmfreadwrite -lmfplay \
-	-lmfuuid -lpropsys -lmsimg32 -ladvapi32 -lcomdlg32
+	-lmfuuid -lpropsys -lmsimg32 -ladvapi32 -lcomdlg32 -lws2_32 -liphlpapi -lbcrypt
 
 .PHONY: all clean
 

@@ -28,7 +28,7 @@ if errorlevel 1 (
 )
 
 gcc src\main.c components\CharterGAPI\src\charter_gapi.c components\CharterGAPI\src\charter_gapi_core.c build\CharterMediaPlayer_resources.o -Isrc -Iresources -Icomponents\CharterGAPI\include -O2 -std=c11 -Wall -Wextra -Wpedantic -municode -mwindows ^
-    -lgdi32 -lcomctl32 -lshell32 -lole32 -loleaut32 -luuid -lwinmm -ldwmapi -luxtheme -lurlmon -lmfplat -lmfreadwrite -lmfplay -lmfuuid -lpropsys -lmsimg32 -ladvapi32 -lcomdlg32 ^
+    -lgdi32 -lcomctl32 -lshell32 -lole32 -loleaut32 -luuid -lwinmm -ldwmapi -luxtheme -lurlmon -lmfplat -lmfreadwrite -lmfplay -lmfuuid -lpropsys -lmsimg32 -ladvapi32 -lcomdlg32 -lws2_32 -liphlpapi -lbcrypt ^
     -o "%BUILD_OUTPUT%"
 
 set BUILD_RESULT=%ERRORLEVEL%

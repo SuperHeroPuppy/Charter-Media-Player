@@ -10,6 +10,9 @@
 #define COBJMACROS
 #define _WIN32_WINNT 0x0A00
 
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <bcrypt.h>
 #include <windows.h>
 #include "charter_gapi.h"
 #include <windowsx.h>
@@ -56,6 +59,9 @@
 #pragma comment(lib, "propsys.lib")
 #pragma comment(lib, "msimg32.lib")
 #pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "ws2_32.lib")
+#pragma comment(lib, "iphlpapi.lib")
+#pragma comment(lib, "bcrypt.lib")
 #endif
 
 #define APP_CLASS        L"CharterMediaPlayerWindow"
@@ -69,7 +75,7 @@
 #define APP_TITLE        L"Charter Media Player"
 #define APP_RELEASE_VERSION L"R 1.1.0"
 #define APP_RELEASE_NAME L"Call To ORDER"
-#define APP_BUILD_NUMBER L"1030-GAPI"
+#define APP_BUILD_NUMBER L"1032-PAIR"
 #define APP_REGISTERED_NAME L"Charter Media Player"
 #define APP_COPYDATA_OPEN_MEDIA 0x434D504DUL
 
@@ -141,6 +147,7 @@
 #define ID_CLEAR_MATCHES    1065
 #define ID_QUEUE_TOGGLE     1066
 #define ID_QUEUE_LIST       1067
+#define ID_LIBRARY_SYNC     1069
 
 #define DISCORD_PROVIDED_APP_ID L"1552645707192733697"
 
@@ -353,6 +360,7 @@ static HWND g_discord_app_id_edit;
 static HWND g_discord_save;
 static HWND g_discord_mode;
 static HWND g_migrate_storage;
+static HWND g_library_sync_button;
 static HWND g_default_apps;
 static HWND g_background_listening;
 static HWND g_compact_minimize;
