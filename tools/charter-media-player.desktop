@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Charter Media Player
+Comment=Play and organize music and video
+Exec=charter-media-player %F
+Icon=charter-media-player
+Terminal=false
+Categories=AudioVideo;Audio;Video;Player;
+MimeType=audio/mpeg;audio/mp4;audio/x-m4a;audio/x-wav;audio/flac;audio/ogg;video/mp4;video/x-matroska;video/webm;

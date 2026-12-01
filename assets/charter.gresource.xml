@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <gresource prefix="/network/supers/charter">
+    <file alias="icons/charter.png">charter-media-player.png</file>
+    <file>icons/home.png</file>
+    <file>icons/downloads.png</file>
+    <file>icons/settings.png</file>
+    <file>icons/folder.png</file>
+    <file>icons/add.png</file>
+    <file>icons/trash.png</file>
+    <file>icons/pencil.png</file>
+    <file>icons/refresh.png</file>
+    <file>icons/loop.png</file>
+    <file>icons/shuffle.png</file>
+    <file>icons/smart.png</file>
+    <file>icons/star.png</file>
+    <file>icons/heart.png</file>
+    <file>icons/blacklist.png</file>
+    <file>icons/musical.png</file>
+    <file>icons/close.png</file>
+    <file>icons/search.png</file>
+    <file>icons/youtube.png</file>
+    <file alias="setup-downloads.sh">../tools/setup-downloads.sh</file>
+  </gresource>
+</gresources>

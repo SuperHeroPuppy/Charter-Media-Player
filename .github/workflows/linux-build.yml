@@ -13,10 +13,12 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - name: Install GTK 4 development files
+      - name: Install GTK, media, and JSON development files
         timeout-minutes: 20
         env:
           DEBIAN_FRONTEND: noninteractive
-        run: sudo apt-get install -y --no-install-recommends libgtk-4-dev
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libgtk-4-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libjson-glib-dev
       - name: Compile Charter
-        run: make
+        run: make all test-assets test-layout test-style
