@@ -6,11 +6,12 @@ for the source and build commands in this guide.
 A lightweight native Windows audio/video downloader, media library, playlist manager,
 and dedicated player written in C for Windows 10 and 11.
 
-Current release: **R 1.1.0 Call To ORDER (build 1030-GAPI)**
+Current source build: **R 1.1.0 Call To ORDER (build 1033-OGG)**
 
 Build identifiers use `sequence-feature`: the numeric sequence always increases,
-while the short suffix records the focus of that build. `GAPI` identifies the
-first-party graphics component and platform branch preparation.
+while the short suffix records the focus of that build. `OGG` identifies the
+addition of OGG Vorbis downloads. This source checkpoint does not create a new
+full release.
 
 Charter's Win32 layout, redraw, and buffered-paint helpers live in the separate
 [`Charter-GAPI`](https://github.com/SuperHeroPuppy/Charter-GAPI) project. This repository includes a snapshot under
@@ -83,6 +84,13 @@ persistent player across the bottom of the window.
   previous creator out of automatic selection for five songs whenever the current
   library or playlist has enough variety.
 - Volume sits beside the playback progress bar.
+- Downloads offers OGG (Vorbis) alongside MP3, M4A, OPUS, FLAC, WAV, MP4 video,
+  and original audio. OGG downloads use the `.ogg` extension and retain metadata
+  and available cover artwork.
+- Settings > Library synchronize opens a pairing window with a large six-digit
+  code. Connect Android on the same Wi-Fi, open its synchronization settings,
+  and enter the code to copy media and its metadata. USB tethering provides an
+  alternative connection. An advanced manual address is available on Android.
 - Audio output selection lives on the Settings page instead of the player bar.
 - Settings uses a compact two-column layout. Themes include the immutable
   original Charter look and user-created themes with a full color-and-font builder.
