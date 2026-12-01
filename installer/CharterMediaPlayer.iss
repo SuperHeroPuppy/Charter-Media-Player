@@ -23,7 +23,7 @@ SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
 AppMutex=Local\SuperNetwork.CharterMediaPlayer.SingleInstance,Local\SuperNetwork.CharterMediaPlayer.Running
-VersionInfoVersion=1.1.0.1033
+VersionInfoVersion=1.1.0.1034
 VersionInfoDescription=Charter Media Player - Call To ORDER installer
 
 [Tasks]
@@ -32,6 +32,7 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 [Files]
 Source: "{#CharterBinary}"; DestDir: "{app}"; DestName: "CharterMediaPlayer.exe"; Flags: ignoreversion
 Source: "..\release.json"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\build\EasyShareTool.exe"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\Charter Media Player"; Filename: "{app}\CharterMediaPlayer.exe"

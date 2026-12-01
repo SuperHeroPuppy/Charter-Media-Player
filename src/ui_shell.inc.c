@@ -280,6 +280,8 @@ static void update_page_visibility(void) {
     cgapi_set_visible(g_discord_mode, settings_overview ? SW_SHOW : SW_HIDE);
     cgapi_set_visible(g_discord_toggle, settings_overview ? SW_SHOW : SW_HIDE);
     cgapi_set_visible(g_discord_save, settings_overview ? SW_SHOW : SW_HIDE);
+    cgapi_set_visible(g_discord_options, settings_overview ? SW_SHOW : SW_HIDE);
+    cgapi_set_visible(g_easyshare_open, (library_page || playlist_page || downloads_page) ? SW_SHOW : SW_HIDE);
     cgapi_set_visible(g_migrate_storage, settings_overview ? SW_SHOW : SW_HIDE);
     cgapi_set_visible(g_library_sync_button, settings_overview ? SW_SHOW : SW_HIDE);
     cgapi_set_visible(g_default_apps, settings_overview ? SW_SHOW : SW_HIDE);
@@ -462,6 +464,8 @@ static void create_ui(HWND hwnd) {
     g_discord_toggle = make_button(hwnd, ID_DISCORD_TOGGLE, L"Discord presence: Off");
     g_discord_mode = make_button(hwnd, ID_DISCORD_MODE, L"Provided ID");
     g_discord_save = make_button(hwnd, ID_DISCORD_SAVE, L"Save & connect");
+    g_discord_options = make_button(hwnd, ID_DISCORD_OPTIONS, L"Options");
+    g_easyshare_open = make_button(hwnd, ID_EASYSHARE, L"EasyShare");
     g_migrate_storage = make_button(hwnd, ID_MIGRATE_STORAGE, L"Migrate & restart");
     g_library_sync_button = make_button(hwnd, ID_LIBRARY_SYNC, L"Library synchronize");
     g_default_apps = make_button(hwnd, ID_DEFAULT_APPS, L"Choose defaults");
@@ -640,6 +644,8 @@ static void layout_ui(HWND hwnd) {
     int left_card = content_left;
     int right_card = content_left + settings_col_w + settings_gap;
     int inner = S(16);
+    cgapi_layout_move(&layout, g_easyshare_open, content_right - S(130), S(28), S(130), S(36));
+    cgapi_layout_move(&layout, g_discord_options, left_card + settings_col_w - S(114), S(327), S(98), S(30));
     cgapi_layout_move(&layout, g_theme_select, left_card + inner, S(170),
                settings_col_w - inner * 2, S(220));
     cgapi_layout_move(&layout, g_theme_import, left_card + inner, S(216), S(100), S(34));
@@ -810,7 +816,7 @@ static void paint_settings_overview(HDC dc, int content_left, int content_right)
     paint_settings_card(dc, audio, L"Audio output",
                         L"Choose where Charter plays audio.", 0);
     paint_settings_card(dc, discord, L"Discord Rich Presence",
-                        L"Share playback details with your friends.", 0);
+                        L"Share playback details with your friends.", S(108));
     paint_settings_card(dc, experimental, L"Additional settings",
                         L"Background playback, minimize behavior, and media keys.", 0);
     paint_settings_card(dc, storage, L"Storage migrator", L"", S(164));
@@ -946,6 +952,7 @@ static void paint_main(HWND hwnd, HDC dc) {
             title_from_filename(base_name(g_micro_media_path), fallback_title,
                                 ARRAY_LEN(fallback_title));
         RECT title = { S(112), S(10), w - S(16), S(40) };
+        if (g_playing_path[0]) draw_media_type_badge(dc, cover, g_playing_is_video);
         draw_text_line(dc, g_playing_title[0] ? g_playing_title : fallback_title,
                        title, g_font_section, C_TEXT,
                        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
@@ -982,6 +989,7 @@ static void paint_main(HWND hwnd, HDC dc) {
                                 S(56), S(56), C_TEXT_DIM);
         }
         RECT mini_title = { S(104), S(18), w - S(18), S(50) };
+        if (g_playing_path[0]) draw_media_type_badge(dc, cover, g_playing_is_video);
         draw_text_line(dc, g_playing_path[0] ? g_playing_title : L"Nothing playing",
                        mini_title, g_font_section, C_TEXT,
                        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
@@ -1027,7 +1035,7 @@ static void paint_main(HWND hwnd, HDC dc) {
         page_sub = L"Themes, playback, integrations, and storage";
     }
 
-    RECT title_rc = { content_left, S(20), content_right, S(54) };
+    RECT title_rc = { content_left, S(20), g_page == PAGE_SETTINGS ? content_right : content_right - S(142), S(54) };
     draw_text_line(dc, page_title, title_rc, g_font_title, C_TEXT,
                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     RECT sub_rc = { content_left, S(52), content_right, S(74) };
@@ -1236,6 +1244,7 @@ static void paint_main(HWND hwnd, HDC dc) {
                             S(52), S(52), C_TEXT_DIM);
     }
     RECT np_title = { S(94), player_top + S(19), min(w / 2 - S(250), S(390)), player_top + S(45) };
+    if (g_playing_path[0]) draw_media_type_badge(dc, art, g_playing_is_video);
     draw_text_line(dc, g_playing_path[0] ? g_playing_title : L"Nothing playing", np_title,
                    g_font_body_semibold, C_TEXT, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     RECT np_sub = { S(94), player_top + S(47), min(w / 2 - S(250), S(390)), player_top + S(72) };
@@ -1336,6 +1345,9 @@ static LRESULT list_custom_draw(NMLVCUSTOMDRAW *cd) {
             }
         }
 
+        RECT media_art = {icon_rc.left + S(8), icon_rc.top + (icon_rc.bottom - icon_rc.top - S(52)) / 2,
+            icon_rc.left + S(96), icon_rc.top + (icon_rc.bottom - icon_rc.top + S(52)) / 2};
+        draw_media_type_badge(dc, media_art, track->is_video);
         RECT title_line = title_rc;
         title_line.left += S(10);
         title_line.top += S(7);
@@ -1855,19 +1867,23 @@ static void show_track_queue_menu(HWND list, int row, POINT screen) {
 
     HMENU menu = CreatePopupMenu();
     if (!menu) return;
-    enum { MENU_QUEUE_ADD = 7001, MENU_QUEUE_NEXT, MENU_QUEUE_REMOVE };
+    enum { MENU_QUEUE_ADD = 7001, MENU_QUEUE_NEXT, MENU_QUEUE_REMOVE, MENU_EASYSHARE };
     AppendMenuW(menu, MF_STRING, MENU_QUEUE_ADD, L"Add to queue");
     AppendMenuW(menu, MF_STRING, MENU_QUEUE_NEXT, L"Queue next");
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(menu, MF_STRING |
         ((list == g_queue_list || queue_path_is_pending(path)) ? 0 : MF_GRAYED),
         MENU_QUEUE_REMOVE, L"Remove from current queue");
+    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(menu, MF_STRING, MENU_EASYSHARE, L"EasyShare...");
     SetForegroundWindow(g_main);
     UINT choice = TrackPopupMenu(menu,
         TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RIGHTBUTTON,
         screen.x, screen.y, 0, g_main, NULL);
     DestroyMenu(menu);
-    if (choice == MENU_QUEUE_ADD || choice == MENU_QUEUE_NEXT) {
+    if (choice == MENU_EASYSHARE) {
+        easyshare_show(&g_tracks[index]);
+    } else if (choice == MENU_QUEUE_ADD || choice == MENU_QUEUE_NEXT) {
         BOOL next = choice == MENU_QUEUE_NEXT;
         if (enqueue_manual_track(path, next))
             set_status(next ? L"Track queued next." : L"Track added to queue.");
@@ -2420,6 +2436,10 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                 toggle_discord_id_mode();
             } else if (id == ID_DISCORD_SAVE && code == BN_CLICKED) {
                 save_discord_settings_from_ui();
+            } else if (id == ID_DISCORD_OPTIONS && code == BN_CLICKED) {
+                discord_show_options();
+            } else if (id == ID_EASYSHARE && code == BN_CLICKED) {
+                easyshare_show(NULL);
             } else if (id == ID_MIGRATE_STORAGE && code == BN_CLICKED) {
                 request_storage_migration();
             } else if (id == ID_LIBRARY_SYNC && code == BN_CLICKED) {
@@ -2660,6 +2680,17 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             return 0;
         }
 
+        case WM_APP_EASYSHARE_DONE:
+            easyshare_finish();
+            return 0;
+        case WM_APP_EASYSHARE_PROGRESS:
+            if (g_es_window && g_es_work) {
+                swprintf(g_es_status, ARRAY_LEN(g_es_status),
+                    g_es_work->importing ? L"Importing share file... %u%%" : L"Creating share file... %u%%", (unsigned)wParam);
+                InvalidateRect(g_es_window, NULL, FALSE);
+            }
+            return 0;
+
         case WM_APP_LIBRARY_BATCH: {
             LibraryBatchResult *batch = (LibraryBatchResult *)lParam;
             if (!batch) return 0;
@@ -2790,6 +2821,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             wchar_t error[1024] = L"";
             unsigned job_id = job ? job->id : 0;
             if (job) {
+                if (exit_code == 0) easyshare_download_finished(job);
                 wcsncpy(error, job->last_error, ARRAY_LEN(error) - 1);
                 if (job->process) CloseHandle(job->process);
                 if (job->thread) CloseHandle(job->thread);
@@ -3080,6 +3112,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
 
         case WM_DESTROY:
             sync_stop_for_exit();
+            easyshare_stop_for_exit();
             stop_priority_media_keys();
             remove_background_tray_icon();
             KillTimer(hwnd, 1);

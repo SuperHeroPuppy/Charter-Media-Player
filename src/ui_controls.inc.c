@@ -119,6 +119,21 @@ static void draw_themed_ui_icon(HDC dc, HICON icon, int x, int y,
     DrawIconEx(dc, x, y, icon, width, height, 0, NULL, DI_NORMAL);
 }
 
+static void draw_media_type_badge(HDC dc, RECT art, BOOL video) {
+    int size = S(20);
+    RECT badge = { art.right - size, art.bottom - size, art.right, art.bottom };
+    fill_round_rect(dc, badge, size / 2, C_PLAYER);
+    cgapi_stroke_round_rect(dc, badge, size / 2, C_BORDER_SOFT);
+    if (video) {
+        int cx = (badge.left + badge.right) / 2, cy = (badge.top + badge.bottom) / 2;
+        POINT points[] = {{cx-S(3),cy-S(5)},{cx-S(3),cy+S(5)},{cx+S(5),cy}};
+        HBRUSH brush = CreateSolidBrush(C_TEXT); HPEN pen = CreatePen(PS_SOLID,1,C_TEXT);
+        HGDIOBJ old_brush = SelectObject(dc,brush), old_pen = SelectObject(dc,pen);
+        Polygon(dc,points,3); SelectObject(dc,old_pen); SelectObject(dc,old_brush);
+        DeleteObject(pen); DeleteObject(brush);
+    } else draw_themed_ui_icon(dc,g_icon_musical,badge.left+S(4),badge.top+S(4),S(12),S(12),C_TEXT);
+}
+
 static void draw_icon(HDC dc, int id, RECT r, COLORREF color) {
     HICON asset = NULL;
     if (id == ID_NAV_LIBRARY) asset = g_icon_home;
@@ -295,7 +310,7 @@ static void paint_button(HWND hwnd, HDC dc) {
         id == ID_LOOP || id == ID_SHUFFLE) parent_fill = C_PLAYER;
     if (id == ID_DOWNLOAD || id == ID_SOURCE || id == ID_FORMAT ||
         id == ID_INSTALL_TOOLS ||
-        id == ID_DISCORD_TOGGLE || id == ID_DISCORD_SAVE || id == ID_DISCORD_MODE ||
+        id == ID_DISCORD_TOGGLE || id == ID_DISCORD_SAVE || id == ID_DISCORD_MODE || id == ID_DISCORD_OPTIONS ||
         id == ID_MIGRATE_STORAGE || id == ID_DEFAULT_APPS ||
         id == ID_BACKGROUND_LISTENING || id == ID_COMPACT_MINIMIZE ||
         id == ID_PINNED_BACKGROUND || id == ID_PRIORITY_MEDIA_KEYS ||
@@ -334,6 +349,8 @@ static void paint_button(HWND hwnd, HDC dc) {
     BOOL toggled = (id == ID_LOOP && g_loop_enabled) ||
                    (id == ID_SHUFFLE && g_shuffle_mode != SHUFFLE_OFF) ||
                    (id == ID_DISCORD_TOGGLE && g_discord_enabled) ||
+                   (id == ID_DISCORD_HIDE_BLACKLIST && g_discord_hide_blacklisted) ||
+                   (id == ID_DISCORD_EASYSHARE && g_discord_easyshare) ||
                    (id == ID_BACKGROUND_LISTENING && g_background_listening_enabled) ||
                    (id == ID_COMPACT_MINIMIZE && g_compact_background_enabled) ||
                    (id == ID_PINNED_BACKGROUND && g_pinned_background_enabled) ||

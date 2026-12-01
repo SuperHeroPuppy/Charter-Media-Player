@@ -322,6 +322,15 @@ static wchar_t *propvariant_dup_text(const PROPVARIANT *pv) {
 static void read_track_metadata(const wchar_t *path, wchar_t **title, wchar_t **artist) {
     if (title) *title = NULL;
     if (artist) *artist = NULL;
+    ESMedia shared;
+    if (es_metadata_load(path, &shared)) {
+        wchar_t value[3073];
+        if (title && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, shared.title, -1, value, ARRAY_LEN(value)))
+            *title = dup_wstr(value);
+        if (artist && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, shared.artist, -1, value, ARRAY_LEN(value)))
+            *artist = dup_wstr(value);
+        return;
+    }
     IPropertyStore *store = NULL;
     HRESULT hr = SHGetPropertyStoreFromParsingName(path, NULL, GPS_BESTEFFORT,
                                                     &IID_IPropertyStore, (void **)&store);
@@ -352,6 +361,12 @@ static void read_track_metadata(const wchar_t *path, wchar_t **title, wchar_t **
 }
 
 static HBITMAP shell_thumbnail_for_path(const wchar_t *path, int size) {
+    ESMedia shared;
+    wchar_t cover[4096];
+    if (es_metadata_load(path, &shared) && shared.cover_extension[0]) {
+        swprintf(cover, ARRAY_LEN(cover), L"%ls.easyshare-cover.%hs", path, shared.cover_extension);
+        if (file_exists(cover)) path = cover;
+    }
     IShellItemImageFactory *factory = NULL;
     HBITMAP bitmap = NULL;
     HRESULT hr = SHCreateItemFromParsingName(path, NULL, &IID_IShellItemImageFactory,

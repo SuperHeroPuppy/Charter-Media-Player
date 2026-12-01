@@ -405,6 +405,9 @@ typedef struct DownloadJob {
     int percent;
     ULONGLONG last_progress_update;
     wchar_t last_error[1024];
+    BOOL easyshare;
+    ESMedia easyshare_metadata;
+    wchar_t easyshare_output[MAX_PATH * 4];
 } DownloadJob;
 
 static void post_utf8_line(DownloadJob *job, const char *line, int len) {
@@ -418,6 +421,13 @@ static void post_utf8_line(DownloadJob *job, const char *line, int len) {
     if (!wide) return;
     MultiByteToWideChar(CP_UTF8, 0, line, len, wide, needed);
     wide[needed] = L'\0';
+    const wchar_t *marker = L"__CHARTER_EASYSHARE__";
+    size_t marker_length = wcslen(marker);
+    if (job && job->easyshare && !wcsncmp(wide, marker, marker_length)) {
+        wcsncpy(job->easyshare_output, wide + marker_length, ARRAY_LEN(job->easyshare_output) - 1);
+        free(wide);
+        return;
+    }
 
     int percent = parse_progress_percent(wide);
     BOOL error = wcsstr(wide, L"ERROR:") || wcsstr(wide, L"Error:") ||
@@ -655,12 +665,18 @@ static void start_download(void) {
 
     const wchar_t *playlist_arg = url_scope == DOWNLOAD_SCOPE_PLAYLIST
         ? L"--yes-playlist" : L"--no-playlist";
+    char share_url[4096];
+    BOOL share_request = g_easyshare_download_pending &&
+        WideCharToMultiByte(CP_UTF8, 0, url, -1, share_url, sizeof(share_url), NULL, NULL) &&
+        !strcmp(share_url, g_easyshare_download_metadata.url);
+    const wchar_t *share_args = share_request
+        ? L"--print after_move:__CHARTER_EASYSHARE__%(filepath)s --no-simulate --progress" : L"";
     swprintf(command, command_cap,
              L"\"%ls\" --newline --no-color --encoding utf-8 --windows-filenames "
              L"--ignore-errors --embed-metadata --write-info-json --no-overwrites "
-             L"%ls %ls %ls %ls -P \"%ls\" "
+             L"%ls %ls %ls %ls %ls -P \"%ls\" "
              L"-o \"%%(title)s [%%(id)s].%%(ext)s\" \"%ls\"",
-             g_ytdlp_path, playlist_arg, js_arg, ffmpeg_arg, fmt, g_library_root, url);
+             g_ytdlp_path, playlist_arg, js_arg, ffmpeg_arg, fmt, share_args, g_library_root, url);
 
     DownloadJob *job = (DownloadJob *)calloc(1, sizeof(DownloadJob));
     if (!job) {
@@ -669,6 +685,12 @@ static void start_download(void) {
         return;
     }
     job->command = command;
+    job->easyshare = share_request;
+    if (share_request) {
+        job->easyshare_metadata = g_easyshare_download_metadata;
+        job->easyshare_metadata.cover_extension[0] = 0;
+    }
+    g_easyshare_download_pending = FALSE;
     job->id = g_next_download_id++;
     wcsncpy(job->url, url, ARRAY_LEN(job->url) - 1);
     wcsncpy(job->source, source_label(source), ARRAY_LEN(job->source) - 1);
