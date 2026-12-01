@@ -15,7 +15,6 @@
 #include <bcrypt.h>
 #include <windows.h>
 #include "charter_gapi.h"
-#include "easyshare_codec.h"
 #include <windowsx.h>
 #include <commctrl.h>
 #include <shellapi.h>
@@ -63,7 +62,6 @@
 #pragma comment(lib, "ws2_32.lib")
 #pragma comment(lib, "iphlpapi.lib")
 #pragma comment(lib, "bcrypt.lib")
-#pragma comment(lib, "cabinet.lib")
 #endif
 
 #define APP_CLASS        L"CharterMediaPlayerWindow"
@@ -77,7 +75,7 @@
 #define APP_TITLE        L"Charter Media Player"
 #define APP_RELEASE_VERSION L"R 1.1.0"
 #define APP_RELEASE_NAME L"Call To ORDER"
-#define APP_BUILD_NUMBER L"1034-SHARE"
+#define APP_BUILD_NUMBER L"1034-PRIVACY"
 #define APP_REGISTERED_NAME L"Charter Media Player"
 #define APP_COPYDATA_OPEN_MEDIA 0x434D504DUL
 
@@ -150,10 +148,7 @@
 #define ID_QUEUE_TOGGLE     1066
 #define ID_QUEUE_LIST       1067
 #define ID_LIBRARY_SYNC     1069
-#define ID_DISCORD_OPTIONS  1070
 #define ID_DISCORD_HIDE_BLACKLIST 1071
-#define ID_DISCORD_EASYSHARE 1072
-#define ID_EASYSHARE        1073
 
 #define DISCORD_PROVIDED_APP_ID L"1552645707192733697"
 
@@ -366,8 +361,7 @@ static HWND g_discord_toggle;
 static HWND g_discord_app_id_edit;
 static HWND g_discord_save;
 static HWND g_discord_mode;
-static HWND g_discord_options;
-static HWND g_easyshare_open;
+static HWND g_discord_privacy;
 static HWND g_migrate_storage;
 static HWND g_library_sync_button;
 static HWND g_default_apps;
@@ -422,8 +416,6 @@ static wchar_t g_ffmpeg_path[MAX_PATH * 4] = L"";
 static wchar_t g_qjs_path[MAX_PATH * 4] = L"";
 static wchar_t g_download_format[24] = L"MP3";
 static int g_download_source = ID_SOURCE_YOUTUBE;
-static BOOL g_easyshare_download_pending;
-static ESMedia g_easyshare_download_metadata;
 static wchar_t g_video_resolution[24] = L"BEST";
 static wchar_t g_download_status[1024] = L"Ready. Paste a link to add audio or video to the Charter library.";
 static wchar_t g_status_text[1024] = L"Preparing the Charter music library...";
@@ -463,7 +455,6 @@ static QueueViewEntry *g_queue_view_entries;
 static size_t g_queue_view_entry_count;
 static BOOL g_discord_enabled;
 static BOOL g_discord_hide_blacklisted;
-static BOOL g_discord_easyshare;
 static BOOL g_discord_use_provided = TRUE;
 static wchar_t g_discord_app_id[32] = DISCORD_PROVIDED_APP_ID;
 static wchar_t g_discord_custom_app_id[32] = L"";
@@ -630,9 +621,6 @@ static void mark_player_preferences_dirty(void);
 static void discord_tick(void);
 static void discord_disconnect(BOOL clear_presence);
 static void discord_mark_dirty(void);
-static BOOL easyshare_presence_button(char *output, size_t capacity);
-static void easyshare_show(const Track *track);
-static void easyshare_stop_for_exit(void);
 static void start_library_details_loading(void);
 static BOOL perform_requested_storage_migration(void);
 static void wait_for_library_workers(void);

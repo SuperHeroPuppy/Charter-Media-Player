@@ -37,5 +37,4 @@ jobs:
           path: |
             build/CharterMediaPlayer.exe
             build/CharterMediaPlayer-1.1.0-Setup.exe
-            build/EasyShareTool.exe
           if-no-files-found: error

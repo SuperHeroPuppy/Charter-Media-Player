@@ -310,7 +310,7 @@ static void paint_button(HWND hwnd, HDC dc) {
         id == ID_LOOP || id == ID_SHUFFLE) parent_fill = C_PLAYER;
     if (id == ID_DOWNLOAD || id == ID_SOURCE || id == ID_FORMAT ||
         id == ID_INSTALL_TOOLS ||
-        id == ID_DISCORD_TOGGLE || id == ID_DISCORD_SAVE || id == ID_DISCORD_MODE || id == ID_DISCORD_OPTIONS ||
+        id == ID_DISCORD_TOGGLE || id == ID_DISCORD_SAVE || id == ID_DISCORD_MODE || id == ID_DISCORD_HIDE_BLACKLIST ||
         id == ID_MIGRATE_STORAGE || id == ID_DEFAULT_APPS ||
         id == ID_BACKGROUND_LISTENING || id == ID_COMPACT_MINIMIZE ||
         id == ID_PINNED_BACKGROUND || id == ID_PRIORITY_MEDIA_KEYS ||
@@ -350,7 +350,6 @@ static void paint_button(HWND hwnd, HDC dc) {
                    (id == ID_SHUFFLE && g_shuffle_mode != SHUFFLE_OFF) ||
                    (id == ID_DISCORD_TOGGLE && g_discord_enabled) ||
                    (id == ID_DISCORD_HIDE_BLACKLIST && g_discord_hide_blacklisted) ||
-                   (id == ID_DISCORD_EASYSHARE && g_discord_easyshare) ||
                    (id == ID_BACKGROUND_LISTENING && g_background_listening_enabled) ||
                    (id == ID_COMPACT_MINIMIZE && g_compact_background_enabled) ||
                    (id == ID_PINNED_BACKGROUND && g_pinned_background_enabled) ||

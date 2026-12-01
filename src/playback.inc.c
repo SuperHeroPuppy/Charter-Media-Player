@@ -260,7 +260,8 @@ static BOOL discord_connect(void) {
 }
 
 static BOOL discord_media_is_hidden(void) {
-    if (!g_discord_hide_blacklisted || !g_playing_path[0]) return FALSE;
+    if (!g_discord_hide_blacklisted || !g_playing_path[0] ||
+        (!g_is_playing && !g_is_paused)) return FALSE;
     MediaFlagEntry *flags = find_media_flag(g_playing_path);
     if (flags && flags->blacklisted) return TRUE;
     /* Privacy remains in force when the user navigates away from a playlist. */
@@ -273,8 +274,10 @@ static int discord_build_presence(char *payload, size_t capacity) {
     unsigned long long nonce = ++g_discord_nonce;
     if (discord_media_is_hidden())
         return snprintf(payload, capacity,
-            "{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":%lu,\"activity\":null},\"nonce\":\"%llu\"}",
-            GetCurrentProcessId(), nonce);
+            "{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":%lu,\"activity\":{"
+            "\"type\":2,\"details\":\"Listening to blacklisted song\",\"state\":\"%s\","
+            "\"instance\":false}},\"nonce\":\"%llu\"}",
+            GetCurrentProcessId(), g_is_paused ? "Paused" : "Charter Media Player", nonce);
     wchar_t state_w[256];
     const wchar_t *details_w = L"Browsing the library";
     wcscpy(state_w, L"Charter Media Player");
@@ -312,13 +315,11 @@ static int discord_build_presence(char *payload, size_t capacity) {
         }
     }
 
-    char sharing[1024] = "";
-    if (active_track && g_discord_easyshare) easyshare_presence_button(sharing, sizeof(sharing));
     return snprintf(payload, capacity,
         "{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":%lu,\"activity\":{"
-        "\"type\":%d,\"details\":\"%s\",\"state\":\"%s\",%s%s%s\"instance\":false}},\"nonce\":\"%llu\"}",
+        "\"type\":%d,\"details\":\"%s\",\"state\":\"%s\",%s%s\"instance\":false}},\"nonce\":\"%llu\"}",
         GetCurrentProcessId(), active_track && g_playing_is_video ? 3 : 2,
-        details, state, assets, timestamps, sharing, nonce);
+        details, state, assets, timestamps, nonce);
 }
 
 static BOOL discord_send_presence(void) {
@@ -328,7 +329,7 @@ static BOOL discord_send_presence(void) {
     if (!discord_write_frame(1, payload, (uint32_t)count)) return FALSE;
     g_discord_last_update = GetTickCount64();
     InterlockedExchange(&g_discord_dirty, 0);
-    discord_set_status(discord_media_is_hidden() ? L"Connected - blacklisted media hidden" :
+    discord_set_status(discord_media_is_hidden() ? L"Connected - showing generic blacklisted activity" :
         g_playing_path[0] && (g_is_playing || g_is_paused) ? L"Connected - sharing current playback" :
         L"Connected - sharing library activity");
     return TRUE;

@@ -32,7 +32,10 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 [Files]
 Source: "{#CharterBinary}"; DestDir: "{app}"; DestName: "CharterMediaPlayer.exe"; Flags: ignoreversion
 Source: "..\release.json"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\build\EasyShareTool.exe"; DestDir: "{app}"; Flags: ignoreversion
+
+[InstallDelete]
+; Remove the retired utility when repairing or updating an older installation.
+Type: files; Name: "{app}\EasyShareTool.exe"
 
 [Icons]
 Name: "{autoprograms}\Charter Media Player"; Filename: "{app}\CharterMediaPlayer.exe"

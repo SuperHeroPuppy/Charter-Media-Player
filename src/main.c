@@ -21,7 +21,6 @@
 #include "app_lifecycle.inc.c"
 #include "ui_controls.inc.c"
 #include "sync_ui.inc.c"
-#include "easyshare.inc.c"
 #include "ui_shell.inc.c"
 #include "standalone.inc.c"
 
@@ -163,13 +162,6 @@ static BOOL register_classes(void) {
     wc.lpszClassName = SYNC_DIALOG_CLASS;
     wc.hIcon = g_app_icon;
     wc.hIconSm = g_app_icon_small;
-    if (!RegisterClassExW(&wc)) return FALSE;
-
-    wc.lpfnWndProc = easyshare_dialog_proc;
-    wc.lpszClassName = EASYSHARE_CLASS;
-    if (!RegisterClassExW(&wc)) return FALSE;
-    wc.lpfnWndProc = discord_options_proc;
-    wc.lpszClassName = DISCORD_OPTIONS_CLASS;
     if (!RegisterClassExW(&wc)) return FALSE;
 
     ZeroMemory(&wc, sizeof(wc));
@@ -357,8 +349,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prev, PWSTR cmd_line, int show
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {
         if (g_sync_window && IsDialogMessageW(g_sync_window, &msg)) continue;
-        if (g_es_window && IsDialogMessageW(g_es_window, &msg)) continue;
-        if (g_discord_options_window && IsDialogMessageW(g_discord_options_window, &msg)) continue;
         /* Keep the video-window shortcuts working when one of its child
            controls (for example the seek bar) owns keyboard focus. */
         if (g_video_window && IsWindowVisible(g_video_window) &&

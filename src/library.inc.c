@@ -392,6 +392,11 @@ static void update_discord_toggle_label(void) {
                        g_discord_enabled ? L"Discord presence: On" : L"Discord presence: Off");
         InvalidateRect(g_discord_toggle, NULL, FALSE);
     }
+    if (g_discord_privacy) {
+        cgapi_set_text(g_discord_privacy,
+                       g_discord_hide_blacklisted ? L"Privacy: On" : L"Privacy: Off");
+        InvalidateRect(g_discord_privacy, NULL, FALSE);
+    }
 }
 
 static void update_discord_mode_ui(void) {
@@ -427,11 +432,11 @@ static BOOL save_discord_config(void) {
 
     wchar_t text[512];
     swprintf(text, ARRAY_LEN(text),
-             L"enabled=%d\r\nmode=%ls\r\napplication_id=%ls\r\ncustom_id=%ls\r\nhide_blacklisted=%d\r\neasyshare=%d\r\n",
+             L"enabled=%d\r\nmode=%ls\r\napplication_id=%ls\r\ncustom_id=%ls\r\nhide_blacklisted=%d\r\n",
              g_discord_enabled ? 1 : 0,
              g_discord_use_provided ? L"provided" : L"custom",
              g_discord_app_id, g_discord_custom_app_id,
-             g_discord_hide_blacklisted ? 1 : 0, g_discord_easyshare ? 1 : 0);
+             g_discord_hide_blacklisted ? 1 : 0);
     const WORD bom = 0xFEFF;
     DWORD written = 0;
     BOOL ok = WriteFile(file, &bom, sizeof(bom), &written, NULL) &&
@@ -443,7 +448,6 @@ static BOOL save_discord_config(void) {
 static void load_discord_config(void) {
     g_discord_enabled = FALSE;
     g_discord_hide_blacklisted = FALSE;
-    g_discord_easyshare = FALSE;
     g_discord_use_provided = TRUE;
     wcscpy(g_discord_app_id, DISCORD_PROVIDED_APP_ID);
     g_discord_custom_app_id[0] = L'\0';
@@ -460,8 +464,6 @@ static void load_discord_config(void) {
                     g_discord_enabled = wcstol(line + 8, NULL, 10) != 0;
                 else if (_wcsnicmp(line, L"hide_blacklisted=", 17) == 0)
                     g_discord_hide_blacklisted = wcstol(line + 17, NULL, 10) != 0;
-                else if (_wcsnicmp(line, L"easyshare=", 10) == 0)
-                    g_discord_easyshare = wcstol(line + 10, NULL, 10) != 0;
                 else if (_wcsnicmp(line, L"mode=", 5) == 0) {
                     explicit_mode = TRUE;
                     g_discord_use_provided = _wcsicmp(line + 5, L"custom") != 0;
@@ -1601,13 +1603,6 @@ static void delete_selected_media(void) {
             wchar_t *dot = wcsrchr(sidecar, L'.');
             if (dot) wcscpy(dot, L".info.json");
             if (file_exists(sidecar)) DeleteFileW(sidecar);
-            swprintf(sidecar, ARRAY_LEN(sidecar), L"%ls.charter-meta", path);
-            DeleteFileW(sidecar);
-            const wchar_t *cover_extensions[] = { L"png", L"jpg", L"jpeg", L"webp" };
-            for (size_t c = 0; c < ARRAY_LEN(cover_extensions); c++) {
-                swprintf(sidecar, ARRAY_LEN(sidecar), L"%ls.easyshare-cover.%ls", path, cover_extensions[c]);
-                DeleteFileW(sidecar);
-            }
             remove_path_from_all_playlists(path);
             remove_media_flag(path);
             ++deleted;
