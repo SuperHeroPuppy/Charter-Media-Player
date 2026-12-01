@@ -23,6 +23,9 @@ public final class PlaylistStore {
     private final SharedPreferences preferences;
     private final LinkedHashSet<String> liked = new LinkedHashSet<>();
     private final LinkedHashMap<String, LinkedHashSet<String>> playlists = new LinkedHashMap<>();
+    private final LinkedHashSet<String> libraryBlacklist = new LinkedHashSet<>();
+    private final LinkedHashSet<String> likedBlacklist = new LinkedHashSet<>();
+    private final LinkedHashMap<String, LinkedHashSet<String>> playlistBlacklists = new LinkedHashMap<>();
 
     public PlaylistStore(Context context) {
         preferences = context.getApplicationContext()
@@ -46,6 +49,7 @@ public final class PlaylistStore {
         String clean = cleanName(name);
         if (clean.isEmpty() || keyFor(clean) != null || isLikedName(clean)) return false;
         playlists.put(clean, new LinkedHashSet<>());
+        playlistBlacklists.put(clean, new LinkedHashSet<>());
         save();
         return true;
     }
@@ -64,6 +68,8 @@ public final class PlaylistStore {
         }
         playlists.clear();
         playlists.putAll(renamed);
+        LinkedHashSet<String> blocked = playlistBlacklists.remove(oldKey);
+        playlistBlacklists.put(clean, blocked == null ? new LinkedHashSet<>() : blocked);
         save();
         return true;
     }
@@ -72,6 +78,7 @@ public final class PlaylistStore {
         String key = keyFor(name);
         if (key == null) return false;
         playlists.remove(key);
+        playlistBlacklists.remove(key);
         save();
         return true;
     }
@@ -88,6 +95,8 @@ public final class PlaylistStore {
         LinkedHashSet<String> entries = entriesFor(name);
         String clean = cleanUri(uri);
         if (entries == null || clean.isEmpty() || !entries.remove(clean)) return false;
+        LinkedHashSet<String> blocked = blacklistFor(name);
+        if (blocked != null) blocked.remove(clean);
         save();
         return true;
     }
@@ -99,6 +108,47 @@ public final class PlaylistStore {
 
     public synchronized boolean isLiked(String uri) {
         return liked.contains(cleanUri(uri));
+    }
+
+    /** A null playlist means the Library. Liked and user playlists have separate exclusions. */
+    public synchronized boolean isBlacklisted(String playlistName, String uri) {
+        LinkedHashSet<String> blocked = blacklistFor(playlistName);
+        return blocked != null && blocked.contains(cleanUri(uri));
+    }
+
+    /** Returns the new excluded state. */
+    public synchronized boolean toggleBlacklisted(String playlistName, String uri) {
+        String clean = cleanUri(uri);
+        LinkedHashSet<String> blocked = blacklistFor(playlistName);
+        if (clean.isEmpty() || blocked == null
+                || (playlistName != null && !contains(playlistName, clean))) return false;
+        boolean next = !blocked.remove(clean);
+        if (next) blocked.add(clean);
+        save();
+        return next;
+    }
+
+    /** Applies an imported Library exclusion without changing the other playlists. */
+    public synchronized void setBlacklisted(String playlistName, String uri, boolean value) {
+        String clean = cleanUri(uri);
+        LinkedHashSet<String> blocked = blacklistFor(playlistName);
+        if (clean.isEmpty() || blocked == null) return;
+        boolean changed = value ? blocked.add(clean) : blocked.remove(clean);
+        if (changed) save();
+    }
+
+    /** Applies a received Windows snapshot with one preference write. */
+    public synchronized void applyLibrarySync(Map<String, Integer> flags) {
+        boolean changed = false;
+        for (Map.Entry<String, Integer> item : flags.entrySet()) {
+            String uri = cleanUri(item.getKey());
+            if (uri.isEmpty()) continue;
+            int mask = item.getValue();
+            changed |= (mask & 1) != 0 ? liked.add(uri) : liked.remove(uri);
+            changed |= (mask & 2) != 0 ? libraryBlacklist.add(uri)
+                    : libraryBlacklist.remove(uri);
+        }
+        if (changed) save();
     }
 
     /** Returns the new liked state. */
@@ -115,7 +165,8 @@ public final class PlaylistStore {
         String clean = cleanUri(uri);
         if (clean.isEmpty()) return false;
         boolean changed = value ? liked.add(clean) : liked.remove(clean);
-        if (changed) save();
+        boolean removedBlacklist = !value && likedBlacklist.remove(clean);
+        if (changed || removedBlacklist) save();
         return changed;
     }
 
@@ -125,7 +176,18 @@ public final class PlaylistStore {
         if (clean.isEmpty()) return;
         boolean changed = liked.remove(clean);
         for (LinkedHashSet<String> entries : playlists.values()) changed |= entries.remove(clean);
+        changed |= libraryBlacklist.remove(clean);
+        changed |= likedBlacklist.remove(clean);
+        for (LinkedHashSet<String> entries : playlistBlacklists.values())
+            changed |= entries.remove(clean);
         if (changed) save();
+    }
+
+    private LinkedHashSet<String> blacklistFor(String name) {
+        if (name == null) return libraryBlacklist;
+        if (isLikedName(name)) return likedBlacklist;
+        String key = keyFor(name);
+        return key == null ? null : playlistBlacklists.get(key);
     }
 
     private LinkedHashSet<String> entriesFor(String name) {
@@ -167,20 +229,31 @@ public final class PlaylistStore {
         try {
             JSONObject root = new JSONObject(preferences.getString(PREF_DATA, "{}"));
             readItems(root.optJSONArray("liked"), liked);
+            readItems(root.optJSONArray("libraryBlacklist"), libraryBlacklist);
+            readItems(root.optJSONArray("likedBlacklist"), likedBlacklist);
             JSONArray saved = root.optJSONArray("playlists");
-            if (saved == null) return;
-            for (int i = 0; i < saved.length(); i++) {
-                JSONObject item = saved.optJSONObject(i);
-                if (item == null) continue;
-                String name = cleanName(item.optString("name", ""));
-                if (name.isEmpty() || isLikedName(name) || keyFor(name) != null) continue;
-                LinkedHashSet<String> entries = new LinkedHashSet<>();
-                readItems(item.optJSONArray("items"), entries);
-                playlists.put(name, entries);
+            if (saved != null) {
+                for (int i = 0; i < saved.length(); i++) {
+                    JSONObject item = saved.optJSONObject(i);
+                    if (item == null) continue;
+                    String name = cleanName(item.optString("name", ""));
+                    if (name.isEmpty() || isLikedName(name) || keyFor(name) != null) continue;
+                    LinkedHashSet<String> entries = new LinkedHashSet<>();
+                    readItems(item.optJSONArray("items"), entries);
+                    playlists.put(name, entries);
+                    LinkedHashSet<String> blocked = new LinkedHashSet<>();
+                    readItems(item.optJSONArray("blacklisted"), blocked);
+                    blocked.retainAll(entries);
+                    playlistBlacklists.put(name, blocked);
+                }
             }
+            likedBlacklist.retainAll(liked);
         } catch (Exception ignored) {
             liked.clear();
             playlists.clear();
+            libraryBlacklist.clear();
+            likedBlacklist.clear();
+            playlistBlacklists.clear();
         }
     }
 
@@ -188,12 +261,17 @@ public final class PlaylistStore {
         JSONObject root = new JSONObject();
         JSONArray list = new JSONArray();
         try {
-            root.put("version", 1);
+            root.put("version", 2);
             root.put("liked", new JSONArray(liked));
+            root.put("libraryBlacklist", new JSONArray(libraryBlacklist));
+            root.put("likedBlacklist", new JSONArray(likedBlacklist));
             for (Map.Entry<String, LinkedHashSet<String>> entry : playlists.entrySet()) {
                 JSONObject item = new JSONObject();
                 item.put("name", entry.getKey());
                 item.put("items", new JSONArray(entry.getValue()));
+                LinkedHashSet<String> blocked = playlistBlacklists.get(entry.getKey());
+                item.put("blacklisted", new JSONArray(blocked == null
+                        ? new LinkedHashSet<>() : blocked));
                 list.put(item);
             }
             root.put("playlists", list);

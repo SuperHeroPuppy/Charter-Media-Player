@@ -18,13 +18,20 @@ public final class PlaybackOrder {
         public final String title;
         public final String artist;
         public final boolean video;
+        public final boolean autoEligible;
 
         public Track(String id, String title, String artist, boolean video) {
+            this(id, title, artist, video, true);
+        }
+
+        public Track(String id, String title, String artist, boolean video,
+                boolean autoEligible) {
             if (id == null || id.isEmpty()) throw new IllegalArgumentException("Track id is required");
             this.id = id;
             this.title = title == null ? "" : title;
             this.artist = artist == null ? "" : artist;
             this.video = video;
+            this.autoEligible = autoEligible;
         }
     }
 
@@ -173,7 +180,14 @@ public final class PlaybackOrder {
     public List<Track> queueOrder() {
         Track current = current();
         if (current != null && current.video) return Collections.singletonList(current);
-        if (mode == Mode.OFF) return audioTracks();
+        if (mode == Mode.OFF) {
+            List<Track> eligible = audioTracks();
+            if (current == null || current.autoEligible) return eligible;
+            ArrayList<Track> result = new ArrayList<>(eligible.size() + 1);
+            result.add(current);
+            result.addAll(eligible);
+            return result;
+        }
         ArrayList<Track> result = new ArrayList<>();
         for (String id : history) {
             Track track = tracks.get(id);
@@ -191,6 +205,7 @@ public final class PlaybackOrder {
         Track current = current();
         if (current == null) return -1;
         if (current.video) return 0;
+        if (!current.autoEligible && mode == Mode.OFF) return 0;
         return mode == Mode.OFF ? indexOf(audioTracks(), current.id) : historyPosition;
     }
 
@@ -204,7 +219,8 @@ public final class PlaybackOrder {
 
     private List<Track> audioTracks() {
         ArrayList<Track> audio = new ArrayList<>();
-        for (Track track : tracks.values()) if (!track.video) audio.add(track);
+        for (Track track : tracks.values())
+            if (!track.video && track.autoEligible) audio.add(track);
         return audio;
     }
 
@@ -218,7 +234,8 @@ public final class PlaybackOrder {
         planned.clear();
         ArrayList<Track> pool = new ArrayList<>();
         for (Track track : tracks.values()) {
-            if (!track.video && !seenThisCycle.contains(track.id)) pool.add(track);
+            if (!track.video && track.autoEligible && !seenThisCycle.contains(track.id))
+                pool.add(track);
         }
         if (mode == Mode.SHUFFLE) {
             Collections.shuffle(pool, random);

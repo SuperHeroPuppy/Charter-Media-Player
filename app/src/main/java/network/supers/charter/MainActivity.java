@@ -13,6 +13,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -22,6 +23,8 @@ import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.MotionEvent;
+import android.view.WindowInsets;
 import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.EditText;
@@ -30,6 +33,7 @@ import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.PopupMenu;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
@@ -50,10 +54,13 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.io.File;
 
 public final class MainActivity extends Activity {
     private static final int PICK_MEDIA = 100;
@@ -67,6 +74,7 @@ public final class MainActivity extends Activity {
     private static final int BORDER = 0xff424242;
     private static final String MODE_PREF = "playback_mode";
     private static final String REPEAT_PREF = "repeat";
+    private static final String SYNC_ADDRESS_PREF = "sync_manual_address";
 
     private static final class Entry {
         final Uri uri;
@@ -74,12 +82,18 @@ public final class MainActivity extends Activity {
         final String artist;
         final long size;
         final boolean video;
+        final boolean starred;
         Entry(Uri uri, String title, String artist, long size, boolean video) {
+            this(uri, title, artist, size, video, false);
+        }
+        Entry(Uri uri, String title, String artist, long size, boolean video,
+              boolean starred) {
             this.uri = uri;
             this.title = title;
             this.artist = artist;
             this.size = size;
             this.video = video;
+            this.starred = starred;
         }
     }
 
@@ -97,9 +111,12 @@ public final class MainActivity extends Activity {
     private final ArrayList<Integer> visibleIndices = new ArrayList<>();
     private final ArrayList<Integer> queueIndices = new ArrayList<>();
     private final ExecutorService storage = Executors.newSingleThreadExecutor();
+    private final ExecutorService syncExecutor = Executors.newSingleThreadExecutor();
+    private LibrarySyncClient.Session librarySyncSession;
     private final Handler clock = new Handler(Looper.getMainLooper());
     private final PlaybackOrder playbackOrder = new PlaybackOrder();
     private final ArrayList<Entry> playbackSource = new ArrayList<>();
+    private final HashSet<String> queuedExcludedIds = new HashSet<>();
     private final HashMap<String, Entry> byUri = new HashMap<>();
     private PlaylistStore playlists;
     private MediaArtworkLoader artwork;
@@ -112,17 +129,18 @@ public final class MainActivity extends Activity {
     private TextView pageTitle;
     private Button backPlaylist;
     private TextView mediaCount;
-    private TextView playlistTitle;
-    private TextView modeDescription;
+    private LinearLayout searchRow;
+    private ImageButton libraryMenuButton;
+    private LinearLayout expandedPlayer;
     private ImageView miniArtwork;
     private ImageButton repeatButton;
     private ImageButton shuffleButton;
     private ImageButton playPause;
     private Button libraryTab;
     private Button playlistsTab;
-    private Button settingsTab;
-    private Button queueButton;
+    private ImageButton settingsTab;
     private String activePlaylist;
+    private String playbackPlaylist;
     private int page;
     private PlayerView videoView;
     private SeekBar seek;
@@ -136,10 +154,15 @@ public final class MainActivity extends Activity {
     private Intent pendingOpen;
     private int pendingIndex = -1;
     private boolean queueMode;
+    private float pullStartY;
+    private boolean pullEligible;
+    private boolean pullHintShown;
+    private boolean playerExpanded;
     private boolean destroyed;
 
     private final Player.Listener playbackListener = new Player.Listener() {
         @Override public void onEvents(Player player, Player.Events events) {
+            prunePlayedBlacklist();
             updatePlaybackUi();
             refreshList();
         }
@@ -168,36 +191,38 @@ public final class MainActivity extends Activity {
         getWindow().setNavigationBarColor(PLAYER_BG);
         LinearLayout root = column();
         root.setBackgroundColor(BG);
-
-        LinearLayout brand = row();
-        brand.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        brand.setPadding(dp(16), dp(8), dp(16), dp(8));
-        brand.setBackgroundColor(PLAYER_BG);
-        ImageView logo = new ImageView(this);
-        logo.setImageResource(R.drawable.charter_logo);
-        brand.addView(logo, new LinearLayout.LayoutParams(dp(34), dp(34)));
-        TextView brandText = label("Charter Media Player", 18, TEXT);
-        brandText.setTypeface(null, Typeface.BOLD);
-        LinearLayout.LayoutParams brandParams = new LinearLayout.LayoutParams(0, dp(44), 1);
-        brandParams.leftMargin = dp(10);
-        brand.addView(brandText, brandParams);
-        root.addView(brand);
+        root.setOnApplyWindowInsetsListener((view, insets) -> {
+            int top = Build.VERSION.SDK_INT >= 30
+                    ? insets.getInsets(WindowInsets.Type.statusBars()).top
+                    : insets.getSystemWindowInsetTop();
+            int bottom = Build.VERSION.SDK_INT >= 30
+                    ? insets.getInsets(WindowInsets.Type.navigationBars()).bottom
+                    : insets.getSystemWindowInsetBottom();
+            view.setPadding(0, top + dp(4), 0, bottom + dp(2));
+            return insets;
+        });
 
         LinearLayout tabs = row();
-        tabs.setPadding(dp(metrics[0]), dp(4), dp(metrics[0]), dp(4));
+        tabs.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        tabs.setPadding(dp(metrics[0]), dp(5), dp(metrics[0]), dp(5));
         tabs.setBackgroundColor(PLAYER_BG);
         libraryTab = tab("Library", R.drawable.icon_home, 0);
         playlistsTab = tab("Playlists", R.drawable.icon_heart, 1);
-        settingsTab = tab("Settings", R.drawable.icon_settings, 2);
-        tabs.addView(libraryTab, weighted(dp(44)));
-        tabs.addView(playlistsTab, weighted(dp(44)));
-        tabs.addView(settingsTab, weighted(dp(44)));
+        libraryMenuButton = iconButton(R.drawable.icon_menu, "Library menu",
+                this::showGlobalMenu);
+        libraryMenuButton.setBackgroundColor(Color.TRANSPARENT);
+        settingsTab = iconButton(R.drawable.icon_settings, "Settings", () -> showPage(2));
+        settingsTab.setBackgroundColor(Color.TRANSPARENT);
+        tabs.addView(libraryTab, weighted(dp(38)));
+        tabs.addView(playlistsTab, weighted(dp(38)));
+        tabs.addView(libraryMenuButton, new LinearLayout.LayoutParams(dp(38), dp(38)));
+        tabs.addView(settingsTab, new LinearLayout.LayoutParams(dp(38), dp(38)));
         root.addView(tabs);
 
         FrameLayout pages = new FrameLayout(this);
         root.addView(pages, new LinearLayout.LayoutParams(-1, 0, 1));
         libraryPage = column();
-        libraryPage.setPadding(dp(metrics[0]), dp(8), dp(metrics[0]), 0);
+        libraryPage.setPadding(dp(metrics[0]), dp(4), dp(metrics[0]), 0);
         pages.addView(libraryPage);
         playlistsPage = column();
         playlistsPage.setPadding(dp(metrics[0]), dp(metrics[0]), dp(metrics[0]), dp(metrics[0]));
@@ -213,12 +238,12 @@ public final class MainActivity extends Activity {
             showPage(1);
         });
         libraryPage.addView(backPlaylist, new LinearLayout.LayoutParams(-1, dp(36)));
-        pageTitle = label("Library", 22, TEXT);
+        pageTitle = label("Library", 20, TEXT);
         pageTitle.setTypeface(null, Typeface.BOLD);
+        pageTitle.setVisibility(View.GONE);
         libraryPage.addView(pageTitle);
-        libraryPage.addView(label("Everything saved in Charter Media Player", 12, MUTED));
 
-        LinearLayout searchRow = row();
+        searchRow = row();
         searchRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
         searchRow.setBackground(panel(BG, BORDER, 8));
         searchRow.setPadding(dp(10), 0, dp(4), 0);
@@ -242,7 +267,7 @@ public final class MainActivity extends Activity {
             }
             @Override public void afterTextChanged(Editable value) { }
         });
-        searchRow.addView(search, new LinearLayout.LayoutParams(0, dp(42), 1));
+        searchRow.addView(search, new LinearLayout.LayoutParams(0, dp(38), 1));
         clearSearch = button("\u00d7", false);
         clearSearch.setContentDescription("Clear search");
         clearSearch.setVisibility(View.GONE);
@@ -250,32 +275,15 @@ public final class MainActivity extends Activity {
         searchRow.addView(clearSearch, new LinearLayout.LayoutParams(dp(38), dp(38)));
         libraryPage.addView(searchRow);
 
-        LinearLayout tools = row();
-        tools.setPadding(0, dp(10), 0, dp(6));
-        queueButton = button("View queue", false);
-        queueButton.setOnClickListener(view -> {
-            queueMode = !queueMode;
-            queueButton.setText(queueMode ? "View library" : "View queue");
-            searchRow.setVisibility(queueMode ? View.GONE : View.VISIBLE);
-            refreshList();
-        });
-        tools.addView(queueButton, weighted(dp(40)));
-        Button importButton = button("Import", false);
-        setButtonIcon(importButton, R.drawable.icon_add);
-        importButton.setOnClickListener(view -> openPicker());
-        tools.addView(importButton, weighted(dp(40)));
-        Button refreshButton = button("Refresh", false);
-        setButtonIcon(refreshButton, R.drawable.icon_refresh);
-        refreshButton.setOnClickListener(view -> refreshLibrary());
-        tools.addView(refreshButton, weighted(dp(40)));
-        libraryPage.addView(tools);
-        mediaCount = label("0 media items", 12, MUTED);
+        mediaCount = label("0 media items", 11, MUTED);
         libraryPage.addView(mediaCount);
 
         library = new ListView(this);
         library.setBackgroundColor(BG);
         library.setDivider(null);
         library.setSelector(android.R.color.transparent);
+        library.setOverScrollMode(View.OVER_SCROLL_ALWAYS);
+        library.setOnTouchListener((view, event) -> handleLibraryPull(event));
         adapter = new BaseAdapter() {
             @Override public int getCount() { return queueMode ? queueIndices.size() : visibleIndices.size(); }
             @Override public Object getItem(int position) { return entryAt(position); }
@@ -313,40 +321,76 @@ public final class MainActivity extends Activity {
         videoView.setVisibility(View.GONE);
         root.addView(videoView, new LinearLayout.LayoutParams(-1, dp(180)));
 
+        LinearLayout playerFrame = column();
+        playerFrame.setPadding(dp(10), dp(3), dp(10), dp(7));
+        playerFrame.setBackgroundColor(BG);
         LinearLayout player = column();
-        player.setPadding(dp(12), dp(8), dp(12), dp(8));
-        player.setBackgroundColor(PLAYER_BG);
+        player.setPadding(dp(7), dp(5), dp(7), dp(5));
+        player.setBackground(panel(PANEL, BORDER, 11));
         LinearLayout track = row();
         track.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        track.setOnClickListener(view -> setPlayerExpanded(true));
+        track.setContentDescription("Show playback options");
         miniArtwork = new ImageView(this);
         miniArtwork.setImageResource(R.drawable.icon_musical);
         miniArtwork.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        miniArtwork.setPadding(dp(14), dp(14), dp(14), dp(14));
+        miniArtwork.setPadding(dp(9), dp(9), dp(9), dp(9));
         miniArtwork.setBackground(panel(PANEL, Color.TRANSPARENT, 5));
-        track.addView(miniArtwork, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        track.addView(miniArtwork, new LinearLayout.LayoutParams(dp(34), dp(34)));
         LinearLayout trackLabels = column();
-        trackLabels.setPadding(dp(10), 0, 0, 0);
-        nowPlaying = label("Nothing playing", 14, TEXT);
+        trackLabels.setPadding(dp(8), 0, dp(4), 0);
+        LinearLayout titleLine = row();
+        titleLine.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        nowPlaying = label("Nothing playing", 13, TEXT);
         nowPlaying.setTypeface(null, Typeface.BOLD);
         nowPlaying.setSingleLine(true);
         nowPlaying.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        trackLabels.addView(nowPlaying);
-        artistLabel = label("Library ready", 12, MUTED);
+        nowPlaying.setPadding(0, 0, 0, 0);
+        titleLine.addView(nowPlaying, new LinearLayout.LayoutParams(0, -2, 1));
+        time = label("0:00 / 0:00", 10, MUTED);
+        time.setSingleLine(true);
+        time.setPadding(0, 0, 0, 0);
+        LinearLayout.LayoutParams timeParams = new LinearLayout.LayoutParams(-2, -2);
+        timeParams.leftMargin = dp(6);
+        titleLine.addView(time, timeParams);
+        trackLabels.addView(titleLine);
+        artistLabel = label("Library ready", 11, MUTED);
+        artistLabel.setSingleLine(true);
+        artistLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        artistLabel.setPadding(0, 0, 0, 0);
         trackLabels.addView(artistLabel);
         track.addView(trackLabels, new LinearLayout.LayoutParams(0, -2, 1));
-        player.addView(track);
+        player.addView(track, new LinearLayout.LayoutParams(-1, dp(42)));
 
+        expandedPlayer = column();
+        expandedPlayer.setVisibility(View.GONE);
         LinearLayout controls = row();
         controls.setGravity(android.view.Gravity.CENTER);
         repeatButton = iconButton(R.drawable.icon_loop, "Repeat", this::toggleRepeat);
-        controls.addView(repeatButton, weighted(dp(40)));
-        controls.addView(iconButton(android.R.drawable.ic_media_previous, "Previous", this::previous), weighted(dp(40)));
+        repeatButton.setPadding(dp(6), dp(6), dp(6), dp(6));
+        repeatButton.setBackgroundColor(Color.TRANSPARENT);
+        repeatButton.setVisibility(View.GONE);
+        controls.addView(repeatButton, playerControlParams(32));
+        ImageButton previousButton = iconButton(android.R.drawable.ic_media_previous,
+                "Previous", this::previous);
+        previousButton.setPadding(dp(6), dp(6), dp(6), dp(6));
+        previousButton.setBackgroundColor(Color.TRANSPARENT);
+        controls.addView(previousButton, playerControlParams(32));
         playPause = iconButton(android.R.drawable.ic_media_play, "Play", this::togglePlayback);
-        controls.addView(playPause, weighted(dp(40)));
-        controls.addView(iconButton(android.R.drawable.ic_media_next, "Next", this::next), weighted(dp(40)));
+        playPause.setPadding(dp(7), dp(7), dp(7), dp(7));
+        playPause.setBackground(panel(ACCENT, ACCENT, 7));
+        playPause.setColorFilter(Color.BLACK);
+        controls.addView(playPause, playerControlParams(34));
+        ImageButton nextButton = iconButton(android.R.drawable.ic_media_next, "Next", this::next);
+        nextButton.setPadding(dp(6), dp(6), dp(6), dp(6));
+        nextButton.setBackgroundColor(Color.TRANSPARENT);
+        controls.addView(nextButton, playerControlParams(32));
         shuffleButton = iconButton(R.drawable.icon_shuffle, "Shuffle", this::cycleShuffle);
-        controls.addView(shuffleButton, weighted(dp(40)));
-        player.addView(controls);
+        shuffleButton.setPadding(dp(6), dp(6), dp(6), dp(6));
+        shuffleButton.setBackgroundColor(Color.TRANSPARENT);
+        shuffleButton.setVisibility(View.GONE);
+        controls.addView(shuffleButton, playerControlParams(32));
+        player.addView(controls, new LinearLayout.LayoutParams(-1, dp(34)));
 
         seek = new SeekBar(this);
         seek.setProgressTintList(ColorStateList.valueOf(ACCENT));
@@ -359,12 +403,12 @@ public final class MainActivity extends Activity {
                     controller.seekTo(bar.getProgress());
             }
         });
-        player.addView(seek, new LinearLayout.LayoutParams(-1, dp(26)));
-        time = label("0:00 / 0:00", 11, MUTED);
-        time.setGravity(android.view.Gravity.CENTER);
-        player.addView(time);
-        root.addView(player);
+        expandedPlayer.addView(seek, new LinearLayout.LayoutParams(-1, dp(24)));
+        player.addView(expandedPlayer);
+        playerFrame.addView(player);
+        root.addView(playerFrame);
         setContentView(root);
+        root.requestApplyInsets();
 
         showPage(0);
         updateModeButtons();
@@ -416,6 +460,8 @@ public final class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         destroyed = true;
+        if (librarySyncSession != null) librarySyncSession.cancel();
+        syncExecutor.shutdownNow();
         artwork.close();
         storage.shutdownNow();
         super.onDestroy();
@@ -443,6 +489,12 @@ public final class MainActivity extends Activity {
     private LinearLayout.LayoutParams weighted(int height) {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, height, 1);
         params.setMargins(dp(2), 0, dp(2), 0);
+        return params;
+    }
+
+    private LinearLayout.LayoutParams playerControlParams(int size) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(size), dp(size));
+        params.setMargins(dp(7), 0, dp(7), 0);
         return params;
     }
 
@@ -518,27 +570,81 @@ public final class MainActivity extends Activity {
         playlistsPage.setVisibility(destination == 1 && activePlaylist == null ? View.VISIBLE : View.GONE);
         settingsPage.setVisibility(destination == 2 ? View.VISIBLE : View.GONE);
         pageTitle.setText(activePlaylist == null ? "Library" : activePlaylist);
+        pageTitle.setVisibility(activePlaylist == null ? View.GONE : View.VISIBLE);
         backPlaylist.setVisibility(activePlaylist == null ? View.GONE : View.VISIBLE);
         if (destination == 1 && activePlaylist == null) renderPlaylists();
-        libraryTab.setBackground(panel(destination == 0 ? PANEL : PLAYER_BG,
-                destination == 0 ? ACCENT : Color.TRANSPARENT, 5));
-        playlistsTab.setBackground(panel(destination == 1 ? PANEL : PLAYER_BG,
-                destination == 1 ? ACCENT : Color.TRANSPARENT, 5));
+        libraryTab.setBackground(panel(PANEL, destination == 0 ? ACCENT : BORDER, 7));
+        playlistsTab.setBackground(panel(PANEL, destination == 1 ? ACCENT : BORDER, 7));
         settingsTab.setBackground(panel(destination == 2 ? PANEL : PLAYER_BG,
                 destination == 2 ? ACCENT : Color.TRANSPARENT, 5));
         refreshList();
         updatePlaybackUi();
     }
 
+    private void showGlobalMenu() {
+        PopupMenu menu = new PopupMenu(this, libraryMenuButton);
+        menu.getMenu().add(0, 1, 0, queueMode ? "View library" : "View queue");
+        menu.getMenu().add(0, 2, 1, "Import media");
+        menu.setOnMenuItemClickListener(item -> {
+            if (item.getItemId() == 1) {
+                activePlaylist = null;
+                setQueueMode(!queueMode);
+                showPage(0);
+            } else if (item.getItemId() == 2) openPicker();
+            return true;
+        });
+        menu.show();
+    }
+
+    private void setQueueMode(boolean show) {
+        queueMode = show;
+        searchRow.setVisibility(show ? View.GONE : View.VISIBLE);
+        clearSearch.setVisibility(show || search.length() == 0 ? View.GONE : View.VISIBLE);
+        refreshList();
+    }
+
+    private boolean handleLibraryPull(MotionEvent event) {
+        if (queueMode) return false;
+        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            View first = library.getChildAt(0);
+            pullEligible = library.getFirstVisiblePosition() == 0
+                    && (first == null || first.getTop() >= library.getListPaddingTop());
+            pullStartY = event.getY();
+        } else if (event.getActionMasked() == MotionEvent.ACTION_MOVE && pullEligible) {
+            float distance = event.getY() - pullStartY;
+            if (distance >= dp(96)) {
+                mediaCount.setText("Release to refresh library");
+                pullHintShown = true;
+            } else if (distance >= dp(24)) {
+                mediaCount.setText("Pull down to refresh library");
+                pullHintShown = true;
+            }
+        } else if (event.getActionMasked() == MotionEvent.ACTION_UP) {
+            boolean refresh = pullEligible && event.getY() - pullStartY >= dp(96);
+            pullEligible = false;
+            if (refresh) refreshLibrary();
+            else if (pullHintShown) updateCountLabel();
+            pullHintShown = false;
+        } else if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+            pullEligible = false;
+            if (pullHintShown) updateCountLabel();
+            pullHintShown = false;
+        }
+        return false;
+    }
+
+    private void setPlayerExpanded(boolean expanded) {
+        playerExpanded = expanded;
+        expandedPlayer.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        repeatButton.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        shuffleButton.setVisibility(expanded ? View.VISIBLE : View.GONE);
+    }
+
     private void buildPlaylistsPage() {
-        TextView heading = label("Playlists", 22, TEXT);
-        heading.setTypeface(null, Typeface.BOLD);
-        playlistsPage.addView(heading);
-        playlistsPage.addView(label("Your liked songs and saved collections", 12, MUTED));
         Button create = button("New playlist", false);
         setButtonIcon(create, R.drawable.icon_add);
-        LinearLayout.LayoutParams createParams = new LinearLayout.LayoutParams(-1, dp(42));
-        createParams.setMargins(0, dp(12), 0, dp(8));
+        LinearLayout.LayoutParams createParams = new LinearLayout.LayoutParams(-1, dp(36));
+        createParams.setMargins(0, 0, 0, dp(8));
         playlistsPage.addView(create, createParams);
         create.setOnClickListener(view -> editPlaylistName(null));
         ScrollView scroll = new ScrollView(this);
@@ -567,14 +673,20 @@ public final class MainActivity extends Activity {
             description.addView(title);
             description.addView(label(playlists.items(name).size() + " media items", 12, MUTED));
             line.addView(description, new LinearLayout.LayoutParams(0, -2, 1));
+            if (!name.equals(PlaylistStore.LIKED)) {
+                ImageButton more = iconButton(android.R.drawable.ic_menu_more,
+                        "Playlist actions for " + name, () -> { });
+                more.setBackgroundColor(Color.TRANSPARENT);
+                more.setOnClickListener(view -> playlistActions(name, more));
+                line.addView(more, new LinearLayout.LayoutParams(dp(38), dp(38)));
+            }
             line.setOnClickListener(view -> {
                 activePlaylist = name;
-                queueMode = false;
-                queueButton.setText("View queue");
+                setQueueMode(false);
                 showPage(1);
             });
             if (!name.equals(PlaylistStore.LIKED))
-                line.setOnLongClickListener(view -> { playlistActions(name); return true; });
+                line.setOnLongClickListener(view -> { playlistActions(name, line); return true; });
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(70));
             params.bottomMargin = dp(6);
             playlistItems.addView(line, params);
@@ -601,25 +713,38 @@ public final class MainActivity extends Activity {
                     if (!ok) Toast.makeText(this, "Choose a unique playlist name", Toast.LENGTH_SHORT).show();
                     else {
                         if (previous != null && previous.equals(activePlaylist)) activePlaylist = name;
+                        if (previous != null && previous.equals(playbackPlaylist)) playbackPlaylist = name;
                         renderPlaylists();
                         refreshList();
                     }
                 }).show();
     }
 
-    private void playlistActions(String name) {
-        new AlertDialog.Builder(this).setTitle(name)
-                .setItems(new String[] { "Rename", "Delete" }, (dialog, choice) -> {
-                    if (choice == 0) editPlaylistName(name);
-                    else new AlertDialog.Builder(this).setTitle("Delete " + name + "?")
-                            .setMessage("The media files stay in your library.")
-                            .setNegativeButton("Cancel", null)
-                            .setPositiveButton("Delete", (confirm, which) -> {
-                                playlists.delete(name);
-                                if (name.equals(activePlaylist)) activePlaylist = null;
-                                showPage(1);
-                            }).show();
-                }).show();
+    private void playlistActions(String name, View anchor) {
+        PopupMenu menu = new PopupMenu(this, anchor);
+        menu.getMenu().add(0, 1, 0, "Rename");
+        menu.getMenu().add(0, 2, 1, "Delete");
+        menu.setOnMenuItemClickListener(item -> {
+            if (item.getItemId() == 1) editPlaylistName(name);
+            else if (item.getItemId() == 2)
+                new AlertDialog.Builder(this).setTitle("Delete " + name + "?")
+                        .setMessage("The media files stay in your library.")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Delete", (dialog, which) -> {
+                            if (!playlists.delete(name)) {
+                                Toast.makeText(this, "Playlist could not be deleted", Toast.LENGTH_SHORT).show();
+                                return;
+                            }
+                            if (name.equals(activePlaylist)) activePlaylist = null;
+                            if (name.equals(playbackPlaylist)) {
+                                playbackPlaylist = null;
+                                playbackSource.clear();
+                            }
+                            showPage(1);
+                        }).show();
+            return true;
+        });
+        menu.show();
     }
 
     private void buildSettingsPage() {
@@ -630,20 +755,22 @@ public final class MainActivity extends Activity {
         TextView heading = label("Settings", 22, TEXT);
         heading.setTypeface(null, Typeface.BOLD);
         cards.addView(heading);
-        cards.addView(label("Playback and library options", 12, MUTED));
-        LinearLayout playback = settingCard(cards, "Playback", "Choose how Charter moves through your music.");
-        modeDescription = label("Shuffle: Off", 13, TEXT);
-        playback.addView(modeDescription);
-        Button mode = button("Change shuffle mode", false);
-        mode.setOnClickListener(view -> cycleShuffle());
-        playback.addView(mode, new LinearLayout.LayoutParams(-1, dp(42)));
-        Button repeat = button("Toggle repeat", false);
-        repeat.setOnClickListener(view -> toggleRepeat());
-        playback.addView(repeat, new LinearLayout.LayoutParams(-1, dp(42)));
-        LinearLayout librarySettings = settingCard(cards, "Library", "Recheck imported files and their details.");
-        Button refresh = button("Refresh library", false);
-        refresh.setOnClickListener(view -> refreshLibrary());
-        librarySettings.addView(refresh, new LinearLayout.LayoutParams(-1, dp(42)));
+        cards.addView(label("App information", 12, MUTED));
+        LinearLayout sync = settingCard(cards, "Library synchronize",
+                "Bring your music and song details from Charter on Windows.");
+        View syncTitle = sync.getChildAt(0);
+        sync.removeView(syncTitle);
+        LinearLayout syncHeader = new LinearLayout(this);
+        syncHeader.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        syncHeader.addView(syncTitle, new LinearLayout.LayoutParams(0, -2, 1));
+        ImageButton connectionSettings = iconButton(R.drawable.icon_settings,
+                "Synchronization connection settings", () -> showSyncConnectionSettings(null));
+        connectionSettings.setBackgroundColor(Color.TRANSPARENT);
+        syncHeader.addView(connectionSettings, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        sync.addView(syncHeader, 0);
+        Button connect = button("Connect to Windows", true);
+        sync.addView(connect);
+        connect.setOnClickListener(view -> showLibrarySync());
         LinearLayout about = settingCard(cards, "About", "Charter Media Player for Android");
         String version = "Unknown";
         try { version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
@@ -666,12 +793,12 @@ public final class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if (activePlaylist != null) {
+        if (playerExpanded) setPlayerExpanded(false);
+        else if (activePlaylist != null) {
             activePlaylist = null;
             showPage(1);
         } else if (queueMode) {
-            queueMode = false;
-            queueButton.setText("View queue");
+            setQueueMode(false);
             showPage(0);
         } else if (page != 0) showPage(0);
         else super.onBackPressed();
@@ -735,11 +862,15 @@ public final class MainActivity extends Activity {
         String key = entry.uri.toString();
         String selected = controller == null || controller.getCurrentMediaItem() == null
                 ? "" : controller.getCurrentMediaItem().mediaId;
-        holder.row.setBackground(panel(key.equals(selected) ? 0xff493819 : PANEL,
-                Color.TRANSPARENT, 3));
+        boolean blacklisted = !queueMode && playlists.isBlacklisted(activePlaylist, key);
+        holder.row.setBackground(panel(blacklisted ? 0xff462020
+                : key.equals(selected) ? 0xff493819 : PANEL,
+                blacklisted ? 0xffaa3737 : Color.TRANSPARENT, 3));
         holder.title.setText(entry.title);
         String artist = entry.artist.isEmpty() ? (entry.video ? "Video" : "Unknown artist") : entry.artist;
-        holder.detail.setText(artist + (entry.size > 0 ? "  \u00b7  " + formatSize(entry.size) : ""));
+        holder.detail.setText(artist + (entry.size > 0 ? "  \u00b7  " + formatSize(entry.size) : "")
+                + (blacklisted ? "  \u00b7  Excluded" : ""));
+        holder.detail.setTextColor(blacklisted ? 0xffffaaaa : MUTED);
         if (!key.equals(holder.cover.getTag())) {
             holder.cover.setImageResource(R.drawable.icon_musical);
             holder.cover.setPadding(dp(6), dp(6), dp(6), dp(6));
@@ -831,6 +962,253 @@ public final class MainActivity extends Activity {
         return false;
     }
 
+    private boolean hasLibraryAccess(Uri uri) {
+        if (!"file".equals(uri.getScheme()))
+            return hasPersistedAccess(uri) && canRead(uri);
+        try {
+            File root = new File(getFilesDir(), "synced_media").getCanonicalFile();
+            File file = new File(uri.getPath()).getCanonicalFile();
+            return file.getPath().startsWith(root.getPath() + File.separator) && file.isFile();
+        } catch (Exception error) { return false; }
+    }
+
+    private void styleSyncDialog(AlertDialog dialog) {
+        if (dialog.getWindow() != null)
+            dialog.getWindow().setBackgroundDrawable(panel(PANEL, BORDER, 12));
+        for (int which : new int[] {AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE,
+                AlertDialog.BUTTON_NEUTRAL}) {
+            Button action = dialog.getButton(which);
+            if (action != null) action.setTextColor(ACCENT);
+        }
+    }
+
+    private void showSyncConnectionSettings(Runnable changed) {
+        LinearLayout form = column();
+        form.setPadding(dp(20), dp(16), dp(20), dp(8));
+        TextView title = label("Connection settings", 18, TEXT);
+        title.setTypeface(null, Typeface.BOLD);
+        form.addView(title);
+        form.addView(label("Charter finds your computer automatically. Only enter an address here if you need a manual connection.", 13, MUTED));
+        EditText address = new EditText(this);
+        address.setSingleLine(true);
+        address.setTextColor(TEXT);
+        address.setHintTextColor(MUTED);
+        address.setHint("Computer IP address (optional)");
+        address.setInputType(android.text.InputType.TYPE_CLASS_TEXT |
+                android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        address.setText(getSharedPreferences(PREFS, MODE_PRIVATE).getString(SYNC_ADDRESS_PREF, ""));
+        form.addView(address, new LinearLayout.LayoutParams(-1, dp(52)));
+        form.addView(label("Leave this blank to use automatic connection. A custom port can follow the address, separated by a colon.", 12, MUTED));
+        AlertDialog dialog = new AlertDialog.Builder(this).setView(form)
+                .setPositiveButton("Save", null)
+                .setNeutralButton("Use automatic", (ignored, which) -> {
+                    getSharedPreferences(PREFS, MODE_PRIVATE).edit().remove(SYNC_ADDRESS_PREF).apply();
+                    if (changed != null) changed.run();
+                }).setNegativeButton("Cancel", null).create();
+        dialog.show();
+        styleSyncDialog(dialog);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            String value = address.getText().toString().trim();
+            if (!LibrarySyncClient.validAddress(value)) {
+                address.setError("Enter a valid address, or leave it blank for automatic connection");
+                return;
+            }
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(SYNC_ADDRESS_PREF, value).apply();
+            if (changed != null) changed.run();
+            dialog.dismiss();
+        });
+    }
+
+    private boolean isAndroidEmulator() {
+        return Build.FINGERPRINT.toLowerCase(Locale.ROOT).contains("generic") ||
+                Build.HARDWARE.toLowerCase(Locale.ROOT).contains("ranchu") ||
+                Build.MODEL.toLowerCase(Locale.ROOT).contains("emulator");
+    }
+
+    private void showLibrarySync() {
+        LinearLayout form = column();
+        form.setPadding(dp(20), dp(14), dp(20), dp(8));
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        TextView title = label("Library synchronize", 18, TEXT);
+        title.setTypeface(null, Typeface.BOLD);
+        header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        form.addView(header);
+        form.addView(label("On your computer, open Charter > Settings > Library synchronize. Keep both devices on the same Wi-Fi.", 13, TEXT));
+        LinearLayout statusRow = new LinearLayout(this);
+        statusRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        TextView state = label("Looking for your computer...", 14, MUTED);
+        state.setMinHeight(dp(70));
+        statusRow.addView(state, new LinearLayout.LayoutParams(0, -2, 1));
+        android.widget.ProgressBar progress = new android.widget.ProgressBar(this);
+        progress.setIndeterminateTintList(ColorStateList.valueOf(ACCENT));
+        statusRow.addView(progress, new LinearLayout.LayoutParams(dp(28), dp(28)));
+        form.addView(statusRow);
+        Button connect = button("Find my computer", true);
+        form.addView(connect, new LinearLayout.LayoutParams(-1, dp(44)));
+        EditText code = new EditText(this);
+        code.setSingleLine(true);
+        code.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        code.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(6)});
+        code.setHint("6-digit code");
+        code.setTextSize(28);
+        code.setTypeface(Typeface.MONOSPACE);
+        code.setGravity(android.view.Gravity.CENTER);
+        code.setLetterSpacing(0.18f);
+        code.setTextColor(TEXT);
+        code.setHintTextColor(MUTED);
+        code.setBackground(panel(BG, BORDER, 8));
+        code.setVisibility(View.GONE);
+        LinearLayout.LayoutParams codeParams = new LinearLayout.LayoutParams(-1, dp(62));
+        codeParams.topMargin = dp(8);
+        form.addView(code, codeParams);
+        Button pair = button("Pair and copy my library", true);
+        pair.setVisibility(View.GONE);
+        LinearLayout.LayoutParams pairParams = new LinearLayout.LayoutParams(-1, dp(44));
+        pairParams.topMargin = dp(10);
+        form.addView(pair, pairParams);
+        form.addView(label("Using a cable? Turn on USB tethering on your phone.", 12, MUTED));
+        LibrarySyncClient.Session[] active = new LibrarySyncClient.Session[1];
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(form);
+        AlertDialog dialog = new AlertDialog.Builder(this).setView(scroll)
+                .setNegativeButton("Close", null).create();
+        ImageButton gear = iconButton(R.drawable.icon_settings, "Connection settings", () ->
+                showSyncConnectionSettings(() -> {
+                    if (active[0] != null) active[0].cancel();
+                    connect.setEnabled(true);
+                    connect.setText("Find my computer");
+                    connect.setVisibility(View.VISIBLE);
+                    code.setVisibility(View.GONE);
+                    pair.setVisibility(View.GONE);
+                    progress.setVisibility(View.GONE);
+                    state.setText("Connection settings saved. Tap Find my computer when you're ready.");
+                }));
+        gear.setBackgroundColor(Color.TRANSPARENT);
+        header.addView(gear, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        dialog.setOnDismissListener(ignored -> {
+            if (active[0] != null) active[0].cancel();
+            if (librarySyncSession == active[0]) librarySyncSession = null;
+        });
+        connect.setOnClickListener(view -> {
+            if (active[0] != null) active[0].cancel();
+            LibrarySyncClient.Session session = new LibrarySyncClient.Session();
+            active[0] = session;
+            librarySyncSession = session;
+            String manual = getSharedPreferences(PREFS, MODE_PRIVATE).getString(SYNC_ADDRESS_PREF, "").trim();
+            boolean emulator = isAndroidEmulator();
+            connect.setEnabled(false);
+            connect.setVisibility(View.GONE);
+            code.setEnabled(true);
+            code.setText("");
+            code.setVisibility(View.GONE);
+            pair.setEnabled(true);
+            pair.setVisibility(View.GONE);
+            progress.setVisibility(View.VISIBLE);
+            state.setText(manual.isEmpty() ? "Looking for your computer..." : "Connecting to your computer...");
+            syncExecutor.execute(() -> {
+                ArrayList<LibrarySyncClient.Received> received = new ArrayList<>();
+                try {
+                    String target = manual.isEmpty() ? LibrarySyncDiscovery.find(session.cancelled, emulator) : manual;
+                    LibrarySyncClient.transfer(getFilesDir(), target, received, session,
+                            new LibrarySyncClient.Events() {
+                                @Override public void connected() {
+                                    runOnUiThread(() -> {
+                                        if (destroyed || session.cancelled.get()) return;
+                                        progress.setVisibility(View.GONE);
+                                        state.setText("Computer found. Enter the large code shown in Windows.");
+                                        code.setVisibility(View.VISIBLE);
+                                        pair.setVisibility(View.VISIBLE);
+                                        code.requestFocus();
+                                    });
+                                }
+                                @Override public void progress(int completed, int total) {
+                                    runOnUiThread(() -> {
+                                        if (destroyed || session.cancelled.get()) return;
+                                        code.setVisibility(View.GONE);
+                                        pair.setVisibility(View.GONE);
+                                        state.setText("Copied " + completed + " of " + total + " files");
+                                    });
+                                }
+                            });
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        applySyncedMedia(received);
+                        if (session.cancelled.get()) return;
+                        progress.setVisibility(View.GONE);
+                        code.setVisibility(View.GONE);
+                        pair.setVisibility(View.GONE);
+                        state.setText("Your library is ready. " + received.size() + " files copied.");
+                        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setText("Done");
+                    });
+                } catch (Exception error) {
+                    android.util.Log.w("CharterSync", "Library synchronize stopped", error);
+                    runOnUiThread(() -> {
+                        if (destroyed) return;
+                        applySyncedMedia(received);
+                        if (session.cancelled.get()) return;
+                        String message = error instanceof LibrarySyncDiscovery.NotFoundException ? error.getMessage() :
+                                "The pairing code did not match".equals(error.getMessage()) ?
+                                "That code didn't match. Start again on your computer and try once more." :
+                                "Couldn't finish connecting or copying. Keep both apps open, check the Wi-Fi connection, and try again.";
+                        if (!received.isEmpty()) message += " Your " + received.size() + " copied files are still available.";
+                        state.setText(message);
+                        progress.setVisibility(View.GONE);
+                        connect.setText("Try again");
+                        connect.setEnabled(true);
+                        connect.setVisibility(View.VISIBLE);
+                        pair.setVisibility(View.GONE);
+                        code.setVisibility(View.GONE);
+                    });
+                }
+            });
+        });
+        pair.setOnClickListener(view -> {
+            String value = code.getText().toString().trim();
+            if (!value.matches("[0-9]{6}")) { code.setError("Enter all six digits"); return; }
+            if (active[0] == null) return;
+            pair.setEnabled(false);
+            code.setEnabled(false);
+            state.setText("Pairing with your computer...");
+            progress.setVisibility(View.VISIBLE);
+            active[0].submitCode(value);
+            android.view.inputmethod.InputMethodManager keyboard =
+                    (android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);
+            if (keyboard != null) keyboard.hideSoftInputFromWindow(code.getWindowToken(), 0);
+        });
+        dialog.show();
+        styleSyncDialog(dialog);
+        connect.performClick();
+    }
+
+    private void applySyncedMedia(List<LibrarySyncClient.Received> received) {
+        if (received.isEmpty()) return;
+        LinkedHashMap<String, Integer> flags = new LinkedHashMap<>();
+        for (LibrarySyncClient.Received item : received) {
+            Entry entry = new Entry(Uri.fromFile(item.file), item.title,
+                    item.artist, item.size, item.video, item.starred);
+            upsertMedia(entry);
+            flags.put(entry.uri.toString(), (item.liked ? 1 : 0) |
+                    (item.blacklisted ? 2 : 0));
+        }
+        playlists.applyLibrarySync(flags);
+        artwork.clear();
+        saveLibrary();
+        refreshList();
+        renderPlaylists();
+    }
+
+    private void upsertMedia(Entry entry) {
+        for (int i = 0; i < media.size(); ++i) {
+            if (media.get(i).uri.equals(entry.uri)) {
+                media.set(i, entry);
+                byUri.put(entry.uri.toString(), entry);
+                return;
+            }
+        }
+        addMedia(entry);
+    }
+
     private boolean canRead(Uri uri) {
         try (ParcelFileDescriptor file = getContentResolver().openFileDescriptor(uri, "r")) {
             return file != null;
@@ -895,6 +1273,7 @@ public final class MainActivity extends Activity {
                     String artist;
                     long size;
                     boolean video;
+                    boolean starred = false;
                     if (record instanceof JSONObject) {
                         JSONObject object = (JSONObject) record;
                         uri = Uri.parse(object.getString("uri"));
@@ -902,6 +1281,7 @@ public final class MainActivity extends Activity {
                         artist = object.optString("artist", "");
                         size = object.optLong("size", 0);
                         video = object.optBoolean("video", false);
+                        starred = object.optBoolean("starred", false);
                     } else {
                         uri = Uri.parse((String) record);
                         title = titleOf(uri);
@@ -910,8 +1290,8 @@ public final class MainActivity extends Activity {
                         video = isVideo(uri, title, null);
                         changed = true;
                     }
-                    if (hasPersistedAccess(uri) && canRead(uri))
-                        saved.add(new Entry(uri, title, artist, size, video));
+                    if (hasLibraryAccess(uri))
+                        saved.add(new Entry(uri, title, artist, size, video, starred));
                     else changed = true;
                 }
             } catch (Exception error) { changed = true; }
@@ -927,12 +1307,14 @@ public final class MainActivity extends Activity {
 
     private void refreshLibrary() {
         ArrayList<Entry> snapshot = new ArrayList<>(media);
+        mediaCount.setText("Refreshing library...");
         Toast.makeText(this, "Refreshing library", Toast.LENGTH_SHORT).show();
         storage.execute(() -> {
             ArrayList<Entry> updated = new ArrayList<>();
             for (Entry entry : snapshot) {
-                if (hasPersistedAccess(entry.uri) && canRead(entry.uri))
-                    updated.add(inspect(entry.uri, titleOf(entry.uri), entry.video));
+                if (hasLibraryAccess(entry.uri))
+                    updated.add("file".equals(entry.uri.getScheme()) ? entry
+                            : inspect(entry.uri, titleOf(entry.uri), entry.video));
             }
             runOnUiThread(() -> {
                 if (destroyed) return;
@@ -966,6 +1348,7 @@ public final class MainActivity extends Activity {
                 object.put("artist", entry.artist);
                 object.put("size", entry.size);
                 object.put("video", entry.video);
+                object.put("starred", entry.starred);
                 saved.put(object);
             } catch (Exception ignored) { }
         }
@@ -987,11 +1370,16 @@ public final class MainActivity extends Activity {
             Entry entry = byUri.get(uri);
             if (entry != null) source.add(entry);
         }
-        boolean resetOrder = !sameSource(source);
+        boolean resetOrder = !sameSource(source) || !samePlaylist(activePlaylist, playbackPlaylist);
         playbackSource.clear();
         playbackSource.addAll(source);
+        playbackPlaylist = activePlaylist;
         if (!containsUri(playbackSource, media.get(index).uri)) playbackSource.add(media.get(index));
         buildQueue(media.get(index), 0, true, resetOrder);
+    }
+
+    private boolean samePlaylist(String left, String right) {
+        return left == null ? right == null : left.equals(right);
     }
 
     private boolean sameSource(List<Entry> source) {
@@ -1007,23 +1395,51 @@ public final class MainActivity extends Activity {
             ArrayList<PlaybackOrder.Track> tracks = new ArrayList<>();
             for (Entry entry : playbackSource)
                 tracks.add(new PlaybackOrder.Track(entry.uri.toString(), entry.title,
-                        entry.artist, entry.video));
+                        entry.artist, entry.video,
+                        !playlists.isBlacklisted(playbackPlaylist, entry.uri.toString())));
             playbackOrder.setTracks(tracks);
         }
         playbackOrder.select(selected.uri.toString());
         ArrayList<MediaItem> items = new ArrayList<>();
+        queuedExcludedIds.clear();
         for (PlaybackOrder.Track track : playbackOrder.queueOrder()) {
             Entry entry = byUri.get(track.id);
-            if (entry != null) items.add(mediaItem(entry));
+            if (entry != null) {
+                items.add(mediaItem(entry));
+                if (!track.autoEligible) queuedExcludedIds.add(track.id);
+            }
         }
         if (items.isEmpty()) items.add(mediaItem(selected));
         int start = Math.max(0, Math.min(items.size() - 1, playbackOrder.queueIndex()));
         controller.setShuffleModeEnabled(false);
-        controller.setRepeatMode(playbackOrder.isRepeat()
+        controller.setRepeatMode(playbackOrder.isRepeat() && queuedExcludedIds.isEmpty()
                 ? Player.REPEAT_MODE_ALL : Player.REPEAT_MODE_OFF);
         controller.setMediaItems(items, start, position);
         controller.prepare();
         if (shouldPlay) controller.play();
+    }
+
+    private void prunePlayedBlacklist() {
+        if (controller == null || queuedExcludedIds.isEmpty()) return;
+        MediaItem current = controller.getCurrentMediaItem();
+        if (current == null || queuedExcludedIds.contains(current.mediaId)) return;
+        HashSet<String> excluded = new HashSet<>(queuedExcludedIds);
+        queuedExcludedIds.clear();
+        for (int i = controller.getMediaItemCount() - 1; i >= 0; i--) {
+            if (excluded.contains(controller.getMediaItemAt(i).mediaId))
+                controller.removeMediaItem(i);
+        }
+        controller.setRepeatMode(playbackOrder.isRepeat()
+                ? Player.REPEAT_MODE_ALL : Player.REPEAT_MODE_OFF);
+    }
+
+    private void rebuildAfterBlacklistChange() {
+        if (controller == null || !samePlaylist(activePlaylist, playbackPlaylist)) return;
+        MediaItem current = controller.getCurrentMediaItem();
+        if (current == null) return;
+        Entry selected = byUri.get(current.mediaId);
+        if (selected != null && containsUri(playbackSource, selected.uri))
+            buildQueue(selected, controller.getCurrentPosition(), controller.isPlaying(), true);
     }
 
     private void cycleShuffle() {
@@ -1036,7 +1452,10 @@ public final class MainActivity extends Activity {
         Entry selected = controller == null || controller.getCurrentMediaItem() == null ? null
                 : byUri.get(controller.getCurrentMediaItem().mediaId);
         if (selected != null && !selected.video) {
-            if (playbackSource.isEmpty()) playbackSource.addAll(media);
+            if (playbackSource.isEmpty()) {
+                playbackSource.addAll(media);
+                playbackPlaylist = null;
+            }
             buildQueue(selected, controller.getCurrentPosition(), controller.isPlaying(), true);
         }
         updateModeButtons();
@@ -1046,7 +1465,7 @@ public final class MainActivity extends Activity {
         boolean repeat = !playbackOrder.isRepeat();
         playbackOrder.setRepeat(repeat);
         getPreferences(MODE_PRIVATE).edit().putBoolean(REPEAT_PREF, repeat).apply();
-        if (controller != null) controller.setRepeatMode(repeat
+        if (controller != null) controller.setRepeatMode(repeat && queuedExcludedIds.isEmpty()
                 ? Player.REPEAT_MODE_ALL : Player.REPEAT_MODE_OFF);
         updateModeButtons();
     }
@@ -1060,9 +1479,6 @@ public final class MainActivity extends Activity {
         shuffleButton.setColorFilter(mode == PlaybackOrder.Mode.OFF ? TEXT : ACCENT);
         shuffleButton.setContentDescription(mode == PlaybackOrder.Mode.SMART
                 ? "Smart shuffle" : mode == PlaybackOrder.Mode.SHUFFLE ? "Shuffle" : "Shuffle off");
-        if (modeDescription != null) modeDescription.setText("Shuffle: "
-                + (mode == PlaybackOrder.Mode.SMART ? "Smart" : mode == PlaybackOrder.Mode.SHUFFLE ? "On" : "Off")
-                + "  ·  Repeat: " + (playbackOrder.isRepeat() ? "On" : "Off"));
     }
 
     private void openExternal(Intent intent) {
@@ -1083,7 +1499,18 @@ public final class MainActivity extends Activity {
     private void togglePlayback() {
         if (controller == null) return;
         if (controller.getMediaItemCount() == 0) {
-            if (!media.isEmpty()) play(0);
+            for (int i = 0; i < media.size(); i++) {
+                Entry entry = media.get(i);
+                if (!entry.video
+                        && (activePlaylist == null
+                        || playlists.contains(activePlaylist, entry.uri.toString()))
+                        && !playlists.isBlacklisted(activePlaylist, entry.uri.toString())) {
+                    play(i);
+                    return;
+                }
+            }
+            Toast.makeText(this, "No media available for automatic playback",
+                    Toast.LENGTH_SHORT).show();
         } else if (controller.isPlaying()) controller.pause();
         else controller.play();
     }
@@ -1106,6 +1533,8 @@ public final class MainActivity extends Activity {
         choices.add("Add to queue");
         choices.add("Add to playlist");
         choices.add(playlists.isLiked(entry.uri.toString()) ? "Remove from Liked" : "Add to Liked");
+        choices.add(playlists.isBlacklisted(activePlaylist, entry.uri.toString())
+                ? "Allow automatic playback" : "Blacklist automatic playback");
         if (activePlaylist != null) choices.add("Remove from this playlist");
         choices.add("Remove from library");
         new AlertDialog.Builder(this).setTitle(entry.title)
@@ -1115,9 +1544,17 @@ public final class MainActivity extends Activity {
                         media.remove(entry);
                         byUri.remove(entry.uri.toString());
                         playlists.removeMedia(entry.uri.toString());
+                        if ("file".equals(entry.uri.getScheme()) && hasLibraryAccess(entry.uri))
+                            storage.execute(() -> new File(entry.uri.getPath()).delete());
                         saveLibrary();
                         refreshList();
                     } else if (selected.equals("Add to playlist")) addToPlaylist(entry);
+                    else if (selected.equals("Allow automatic playback")
+                            || selected.equals("Blacklist automatic playback")) {
+                        playlists.toggleBlacklisted(activePlaylist, entry.uri.toString());
+                        rebuildAfterBlacklistChange();
+                        refreshList();
+                    }
                     else if (selected.contains("Liked")) {
                         playlists.toggleLiked(entry.uri.toString());
                         refreshList();
@@ -1185,10 +1622,14 @@ public final class MainActivity extends Activity {
                 }
             }
         }
+        updateCountLabel();
+        adapter.notifyDataSetChanged();
+    }
+
+    private void updateCountLabel() {
         if (mediaCount != null) mediaCount.setText(queueMode
                 ? queueIndices.size() + " queued media items"
-                : visibleIndices.size() + " media items");
-        adapter.notifyDataSetChanged();
+                : visibleIndices.size() + " media items  \u00b7  Pull down to refresh");
     }
 
     private void updatePlaybackUi() {
@@ -1200,6 +1641,7 @@ public final class MainActivity extends Activity {
             videoView.setVisibility(View.GONE);
             playPause.setImageResource(android.R.drawable.ic_media_play);
             miniArtwork.setImageResource(R.drawable.icon_musical);
+            miniArtwork.setPadding(dp(9), dp(9), dp(9), dp(9));
             miniArtwork.setTag(null);
         } else {
             CharSequence title = item.mediaMetadata.title;
@@ -1210,7 +1652,7 @@ public final class MainActivity extends Activity {
                     ? (entry != null && entry.video ? "Video" : "Unknown artist") : entry.artist);
             if (entry != null && !item.mediaId.equals(miniArtwork.getTag())) {
                 miniArtwork.setImageResource(R.drawable.icon_musical);
-                miniArtwork.setPadding(dp(14), dp(14), dp(14), dp(14));
+                miniArtwork.setPadding(dp(9), dp(9), dp(9), dp(9));
                 bindArtwork(miniArtwork, entry);
             }
             boolean video = entry != null && entry.video;
