@@ -75,7 +75,7 @@
 #define APP_TITLE        L"Charter Media Player"
 #define APP_RELEASE_VERSION L"R 1.1.0"
 #define APP_RELEASE_NAME L"Call To ORDER"
-#define APP_BUILD_NUMBER L"1032-PAIR"
+#define APP_BUILD_NUMBER L"1033-OGG"
 #define APP_REGISTERED_NAME L"Charter Media Player"
 #define APP_COPYDATA_OPEN_MEDIA 0x434D504DUL
 
@@ -158,6 +158,7 @@
 #define ID_FMT_WAV       2005
 #define ID_FMT_ORIGINAL  2006
 #define ID_FMT_MP4       2007
+#define ID_FMT_OGG       2008
 #define ID_RES_BEST      2010
 #define ID_RES_2160      2011
 #define ID_RES_1440      2012

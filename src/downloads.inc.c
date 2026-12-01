@@ -305,6 +305,7 @@ static void refresh_tool_paths(void) {
 
 static int format_menu_id(void) {
     if (_wcsicmp(g_download_format, L"MP3") == 0) return ID_FMT_MP3;
+    if (_wcsicmp(g_download_format, L"OGG") == 0) return ID_FMT_OGG;
     if (_wcsicmp(g_download_format, L"M4A") == 0) return ID_FMT_M4A;
     if (_wcsicmp(g_download_format, L"OPUS") == 0) return ID_FMT_OPUS;
     if (_wcsicmp(g_download_format, L"FLAC") == 0) return ID_FMT_FLAC;
@@ -322,6 +323,9 @@ static const wchar_t *format_args(void) {
     static wchar_t video_args[1024];
     if (_wcsicmp(g_download_format, L"MP3") == 0)
         return L"-x --audio-format mp3 --audio-quality 0 --embed-thumbnail";
+    /* yt-dlp names the codec "vorbis" and writes it in an .ogg container. */
+    if (_wcsicmp(g_download_format, L"OGG") == 0)
+        return L"-x --audio-format vorbis --audio-quality 0 --embed-thumbnail";
     if (_wcsicmp(g_download_format, L"M4A") == 0)
         return L"-x --audio-format m4a --audio-quality 0 --embed-thumbnail";
     if (_wcsicmp(g_download_format, L"OPUS") == 0)
@@ -840,6 +844,7 @@ static void show_format_menu(void) {
     if (!menu) return;
 
     AppendMenuW(menu, MF_STRING, ID_FMT_MP3, L"MP3");
+    AppendMenuW(menu, MF_STRING, ID_FMT_OGG, L"OGG (Vorbis)");
     AppendMenuW(menu, MF_STRING, ID_FMT_M4A, L"M4A");
     AppendMenuW(menu, MF_STRING, ID_FMT_OPUS, L"OPUS");
     AppendMenuW(menu, MF_STRING, ID_FMT_FLAC, L"FLAC");
@@ -849,7 +854,7 @@ static void show_format_menu(void) {
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(menu, MF_STRING, ID_FMT_ORIGINAL, L"Original audio");
 
-    CheckMenuRadioItem(menu, ID_FMT_MP3, ID_FMT_MP4, format_menu_id(), MF_BYCOMMAND);
+    CheckMenuRadioItem(menu, ID_FMT_MP3, ID_FMT_OGG, format_menu_id(), MF_BYCOMMAND);
 
     RECT r;
     GetWindowRect(g_format, &r);
@@ -862,6 +867,7 @@ static void show_format_menu(void) {
     const wchar_t *chosen = NULL;
     switch (choice) {
         case ID_FMT_MP3: chosen = L"MP3"; break;
+        case ID_FMT_OGG: chosen = L"OGG"; break;
         case ID_FMT_M4A: chosen = L"M4A"; break;
         case ID_FMT_OPUS: chosen = L"OPUS"; break;
         case ID_FMT_FLAC: chosen = L"FLAC"; break;
