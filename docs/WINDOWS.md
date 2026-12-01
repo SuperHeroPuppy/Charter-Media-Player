@@ -6,11 +6,11 @@ for the source and build commands in this guide.
 A lightweight native Windows audio/video downloader, media library, playlist manager,
 and dedicated player written in C for Windows 10 and 11.
 
-Current source build: **R 1.1.0 Call To ORDER (build 1033-OGG)**
+Current source build: **R 1.1.0 Call To ORDER (build 1034-SHARE)**
 
 Build identifiers use `sequence-feature`: the numeric sequence always increases,
-while the short suffix records the focus of that build. `OGG` identifies the
-addition of OGG Vorbis downloads. This source checkpoint does not create a new
+while the short suffix records the focus of that build. `SHARE` identifies
+EasyShare and Discord privacy controls. This source checkpoint does not create a new
 full release.
 
 Charter's Win32 layout, redraw, and buffered-paint helpers live in the separate
@@ -84,6 +84,14 @@ persistent player across the bottom of the window.
   previous creator out of automatic selection for five songs whenever the current
   library or playlist has enough variety.
 - Volume sits beside the playback progress bar.
+- Artwork has a small music-note or play badge to distinguish audio and video.
+- [EasyShare](EASYSHARE.md) shares download references with title/creator/format
+  metadata, or original `.cshare` media packages that import offline. Open it
+  from the top-right of Library/Downloads, or right-click a media item. The
+  installer also includes the standalone offline `EasyShareTool.exe`.
+- Discord > Options can hide all activity for blacklisted media and optionally
+  add an EasyShare link to the current activity. Both preferences are saved;
+  privacy suppresses all media details and sharing links.
 - Downloads offers OGG (Vorbis) alongside MP3, M4A, OPUS, FLAC, WAV, MP4 video,
   and original audio. OGG downloads use the `.ogg` extension and retain metadata
   and available cover artwork.
