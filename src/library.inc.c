@@ -421,6 +421,8 @@ static void discord_set_status(const wchar_t *status) {
 }
 
 static void discord_mark_dirty(void) {
+    ++g_discord_revision;
+    g_discord_changed_at = GetTickCount64();
     InterlockedExchange(&g_discord_dirty, 1);
 }
 
@@ -839,32 +841,41 @@ static BOOL delete_active_playlist(void) {
     return TRUE;
 }
 
-static BOOL add_path_to_playlist(int playlist_index, const wchar_t *path) {
-    if (playlist_index < 0 || playlist_index >= g_playlist_count || !path) return FALSE;
+static size_t add_paths_to_playlist(int playlist_index, wchar_t **paths, size_t count) {
+    if (playlist_index < 0 || playlist_index >= g_playlist_count || !paths) return 0;
     int previous = g_active_playlist;
     g_active_playlist = playlist_index;
     load_active_playlist();
-    if (playlist_contains_path(path)) {
-        if (previous != playlist_index) {
-            g_active_playlist = previous;
-            load_active_playlist();
+    size_t added = 0;
+    for (size_t i = 0; i < count; ++i) {
+        const wchar_t *path = paths[i];
+        if (!path || !*path) continue;
+        if (!playlist_contains_path(path)) {
+            wchar_t *copy = dup_wstr(path);
+            wchar_t **next = copy ? (wchar_t **)realloc(g_playlist_tracks,
+                (g_playlist_track_count + 1) * sizeof(*next)) : NULL;
+            if (!next) { free(copy); break; }
+            g_playlist_tracks = next;
+            g_playlist_tracks[g_playlist_track_count++] = copy;
         }
-        return TRUE;
+        ++added;
     }
-    wchar_t **tmp = (wchar_t **)realloc(g_playlist_tracks,
-                         (g_playlist_track_count + 1) * sizeof(wchar_t *));
-    if (!tmp) return FALSE;
-    g_playlist_tracks = tmp;
-    g_playlist_tracks[g_playlist_track_count] = dup_wstr(path);
-    if (!g_playlist_tracks[g_playlist_track_count]) return FALSE;
-    ++g_playlist_track_count;
     BOOL ok = write_playlist_file(&g_playlists[playlist_index],
                                    g_playlist_tracks, g_playlist_track_count);
+    if (ok && g_playlists[playlist_index].is_builtin) {
+        /* Liked membership and the heart action share one state, including
+           entries added through an older version's playlist menu. */
+        for (size_t p = 0; p < g_playlist_track_count; ++p) {
+            size_t index = track_index_for_path(g_playlist_tracks[p]);
+            if (index != (size_t)-1 && !set_track_liked(index, TRUE)) ok = FALSE;
+        }
+        if (!save_media_flags()) ok = FALSE;
+    }
     if (previous != playlist_index) {
         g_active_playlist = previous;
         load_active_playlist();
     }
-    return ok;
+    return ok ? added : 0;
 }
 
 static BOOL remove_path_from_active_playlist(const wchar_t *path) {
@@ -887,23 +898,40 @@ static BOOL remove_path_from_active_playlist(const wchar_t *path) {
                                 g_playlist_tracks, g_playlist_track_count);
 }
 
-static void show_add_to_playlist_menu(void) {
-    size_t selected_indices[256];
-    size_t selected_count = 0;
-    int selected_row_index = -1;
-    while (selected_count < ARRAY_LEN(selected_indices) &&
-           (selected_row_index = ListView_GetNextItem(g_list, selected_row_index, LVNI_SELECTED)) >= 0) {
-        LVITEMW item = {0}; item.mask = LVIF_PARAM; item.iItem = selected_row_index;
-        if (ListView_GetItem(g_list, &item) && (size_t)item.lParam < g_track_count)
-            selected_indices[selected_count++] = (size_t)item.lParam;
+static wchar_t **capture_selected_media_paths(HWND list, size_t *count) {
+    *count = 0;
+    size_t capacity = list ? (size_t)ListView_GetSelectedCount(list) : 0;
+    if (!capacity) return NULL;
+    wchar_t **paths = (wchar_t **)calloc(capacity, sizeof(*paths));
+    if (!paths) return NULL;
+    int row = -1;
+    while (*count < capacity && (row = ListView_GetNextItem(list, row, LVNI_SELECTED)) >= 0) {
+        LVITEMW item = {0}; item.mask = LVIF_PARAM; item.iItem = row;
+        if (!ListView_GetItem(list, &item) || (size_t)item.lParam >= g_track_count) continue;
+        const wchar_t *path = g_tracks[(size_t)item.lParam].path;
+        if (path_in_array(paths, *count, path, 0)) continue;
+        paths[*count] = dup_wstr(path);
+        if (!paths[*count]) { clear_path_array(&paths, count); return NULL; }
+        ++*count;
     }
-    if (!selected_count) { set_status(L"Select one or more media items first."); return; }
+    return paths;
+}
+
+static void show_add_to_playlist_menu(HWND list) {
+    size_t selected_count = 0;
+    wchar_t **paths = capture_selected_media_paths(list, &selected_count);
+    if (!selected_count) {
+        clear_path_array(&paths, &selected_count);
+        set_status(L"Select one or more media items first.");
+        return;
+    }
     if (g_playlist_count == 0 && !show_playlist_editor(-1)) {
         set_status(L"No playlist was created.");
+        clear_path_array(&paths, &selected_count);
         return;
     }
     HMENU menu = CreatePopupMenu();
-    if (!menu) return;
+    if (!menu) { clear_path_array(&paths, &selected_count); return; }
     for (int i = 0; i < g_playlist_count; ++i) {
         AppendMenuW(menu, MF_STRING, 5000 + i, g_playlists[i].name);
     }
@@ -914,29 +942,23 @@ static void show_add_to_playlist_menu(void) {
     UINT choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RIGHTBUTTON,
                                  anchor.x, anchor.y + S(4), 0, g_main, NULL);
     DestroyMenu(menu);
+    int idx = -1;
     if (choice == 5999) {
-        if (show_playlist_editor(-1)) {
-            int idx = g_active_playlist;
-            size_t added = 0;
-            for (size_t i = 0; idx >= 0 && i < selected_count; ++i)
-                if (add_path_to_playlist(idx, g_tracks[selected_indices[i]].path)) ++added;
-            if (added) {
-                set_status(L"Created a playlist and added the selected media.");
-            }
-        }
+        if (show_playlist_editor(-1)) idx = g_active_playlist;
     } else if (choice >= 5000 && choice < 5000 + (UINT)g_playlist_count) {
-        int idx = (int)choice - 5000;
-        size_t added = 0;
-        for (size_t i = 0; i < selected_count; ++i)
-            if (add_path_to_playlist(idx, g_tracks[selected_indices[i]].path)) ++added;
+        idx = (int)choice - 5000;
+    }
+    if (idx >= 0 && idx < g_playlist_count) {
+        size_t added = add_paths_to_playlist(idx, paths, selected_count);
         if (added) {
             wchar_t msg[256];
             swprintf(msg, ARRAY_LEN(msg), L"Added %zu item%ls to %ls.",
                      added, added == 1 ? L"" : L"s", g_playlists[idx].name);
             set_status(msg);
-            if (g_page == PAGE_PLAYLIST && idx == g_active_playlist) populate_list();
-        }
+        } else set_status(L"Could not save the selected media to this playlist.");
+        populate_list_preserving_position();
     }
+    clear_path_array(&paths, &selected_count);
 }
 
 static BOOL track_matches_filter(const Track *track, const wchar_t *query) {

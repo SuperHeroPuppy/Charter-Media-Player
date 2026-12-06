@@ -338,6 +338,13 @@ static void paint_button(HWND hwnd, HDC dc) {
         text = C_TEXT;
     }
 
+    if (id == ID_PLAY && !g_is_playing && !g_is_paused &&
+        !selected_track() && !g_micro_mode) {
+        fill = blend_color(C_SURFACE, C_TEXT, pressed ? 12 : (hover ? 30 : 20));
+        border = C_BORDER;
+        text = C_TEXT;
+    }
+
     if (button_is_nav(id)) {
         BOOL selected = nav_is_selected(id);
         fill = selected ? C_SURFACE : (hover ? C_SURFACE_HOVER : C_SIDEBAR);
@@ -959,11 +966,20 @@ static LRESULT CALLBACK list_subclass_proc(HWND hwnd, UINT msg, WPARAM wParam, L
            state first so that message cannot erase the saved source/target. */
         if (GetCapture() == hwnd) ReleaseCapture();
         reorder_media_rows(source, target);
+        InvalidateRect(hwnd, NULL, FALSE);
+        return 0;
+    }
+    if (msg == WM_KEYDOWN && wParam == VK_ESCAPE && g_list_dragging) {
+        g_list_dragging = FALSE;
+        g_list_drag_start = g_list_drag_target = -1;
+        if (GetCapture() == hwnd) ReleaseCapture();
+        InvalidateRect(hwnd, NULL, FALSE);
         return 0;
     }
     if (msg == WM_CAPTURECHANGED && g_list_dragging) {
         g_list_dragging = FALSE;
         g_list_drag_start = g_list_drag_target = -1;
+        InvalidateRect(hwnd, NULL, FALSE);
     }
 
     if (msg == WM_NCDESTROY) {

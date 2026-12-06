@@ -12,7 +12,14 @@ typedef struct PlaybackThreadArgs {
     LONGLONG start_position;
     BOOL video_audio;
     LONG video_generation;
+    LONG generation;
 } PlaybackThreadArgs;
+
+static BOOL g_discord_ready;
+static ULONGLONG g_discord_pending_nonce;
+static ULONGLONG g_discord_sent_revision;
+static ULONGLONG g_discord_retry_at;
+static const wchar_t *discord_presence_status(void);
 
 static void free_audio_outputs(void) {
     g_audio_output_count = 0;
@@ -112,6 +119,9 @@ static void discord_close_pipe(void) {
         g_discord_pipe = INVALID_HANDLE_VALUE;
     }
     g_discord_last_update = 0;
+    g_discord_ready = FALSE;
+    g_discord_pending_nonce = 0;
+    g_discord_retry_at = 0;
 }
 
 static BOOL discord_write_all(const void *data, DWORD size) {
@@ -143,6 +153,72 @@ static BOOL discord_read_all(void *data, DWORD size) {
     return TRUE;
 }
 
+/* Only read top-level RPC fields; activity titles may contain the same keys.
+   Skip escaped strings without depending on whitespace or field order. */
+static BOOL discord_rpc_string(const char *json, const char *key, char *out, size_t capacity) {
+    if (!json || !out || !capacity) return FALSE;
+    out[0] = 0;
+    int depth = 0;
+    for (const char *at = json; *at;) {
+        if (*at == '{' || *at == '[') { ++depth; ++at; continue; }
+        if (*at == '}' || *at == ']') { --depth; ++at; continue; }
+        if (*at++ != '"') continue;
+        const char *start = at;
+        while (*at && *at != '"') {
+            if (*at == '\\' && at[1]) ++at;
+            ++at;
+        }
+        if (!*at) return FALSE;
+        size_t length = (size_t)(at - start);
+        ++at;
+        if (depth != 1 || length != strlen(key) || memcmp(start, key, length)) continue;
+        while (*at && isspace((unsigned char)*at)) ++at;
+        if (*at != ':') continue;
+        ++at;
+        while (*at && isspace((unsigned char)*at)) ++at;
+        if (*at != '"') return FALSE;
+        ++at;
+        size_t used = 0;
+        while (*at && *at != '"') {
+            if (*at == '\\' || used + 1 >= capacity) return FALSE;
+            out[used++] = *at++;
+        }
+        out[used] = 0;
+        return *at == '"';
+    }
+    return FALSE;
+}
+
+static void discord_handle_response(const char *payload, ULONGLONG now) {
+    char command[32], event[32], nonce[32], expected[32];
+    if (!discord_rpc_string(payload, "cmd", command, sizeof(command))) return;
+    BOOL has_event = discord_rpc_string(payload, "evt", event, sizeof(event));
+    if (!strcmp(command, "DISPATCH") && has_event && !strcmp(event, "READY")) {
+        g_discord_ready = TRUE;
+        discord_mark_dirty();
+        discord_set_status(L"Connected to Discord");
+        return;
+    }
+    if (strcmp(command, "SET_ACTIVITY") || !g_discord_pending_nonce ||
+        !discord_rpc_string(payload, "nonce", nonce, sizeof(nonce))) return;
+    snprintf(expected, sizeof(expected), "%llu", (unsigned long long)g_discord_pending_nonce);
+    if (strcmp(nonce, expected)) return;
+    g_discord_pending_nonce = 0;
+    if (has_event && !strcmp(event, "ERROR")) {
+        /* Writing to the pipe is not confirmation that Discord applied it. */
+        discord_mark_dirty();
+        g_discord_retry_at = now + 2000;
+        discord_set_status(L"Discord delayed the update; retrying current playback...");
+    } else if (g_discord_sent_revision == g_discord_revision) {
+        InterlockedExchange(&g_discord_dirty, 0);
+        g_discord_retry_at = 0;
+        discord_set_status(discord_presence_status());
+    } else {
+        InterlockedExchange(&g_discord_dirty, 1);
+        discord_set_status(L"Updating Discord with current playback...");
+    }
+}
+
 static BOOL discord_drain_pipe(void) {
     if (g_discord_pipe == INVALID_HANDLE_VALUE) return FALSE;
     for (int frame_count = 0; frame_count < 12; ++frame_count) {
@@ -161,8 +237,7 @@ static BOOL discord_drain_pipe(void) {
         BOOL ok = payload_size == 0 || discord_read_all(payload, payload_size);
         if (ok && header[0] == 3) ok = discord_write_frame(4, payload, payload_size);
         if (ok && header[0] == 2) ok = FALSE;
-        if (ok && strstr(payload, "\"evt\":\"READY\"") != NULL)
-            discord_set_status(L"Connected to Discord");
+        if (ok && header[0] == 1) discord_handle_response(payload, GetTickCount64());
         free(payload);
         if (!ok) return FALSE;
     }
@@ -328,11 +403,16 @@ static BOOL discord_send_presence(void) {
     if (count <= 0 || (size_t)count >= sizeof(payload)) return FALSE;
     if (!discord_write_frame(1, payload, (uint32_t)count)) return FALSE;
     g_discord_last_update = GetTickCount64();
-    InterlockedExchange(&g_discord_dirty, 0);
-    discord_set_status(discord_media_is_hidden() ? L"Connected - showing generic blacklisted activity" :
-        g_playing_path[0] && (g_is_playing || g_is_paused) ? L"Connected - sharing current playback" :
-        L"Connected - sharing library activity");
+    g_discord_pending_nonce = g_discord_nonce;
+    g_discord_sent_revision = g_discord_revision;
+    discord_set_status(L"Updating Discord with current playback...");
     return TRUE;
+}
+
+static const wchar_t *discord_presence_status(void) {
+    return discord_media_is_hidden() ? L"Connected - showing generic blacklisted activity" :
+        g_playing_path[0] && (g_is_playing || g_is_paused) ? L"Connected - sharing current playback" :
+        L"Connected - sharing library activity";
 }
 
 static void discord_tick(void) {
@@ -354,6 +434,20 @@ static void discord_tick(void) {
         return;
     }
 
+    now = GetTickCount64();
+    if ((!g_discord_ready && now - g_discord_last_attempt >= 5000) ||
+        (g_discord_pending_nonce && now - g_discord_last_update >= 5000)) {
+        discord_close_pipe();
+        discord_mark_dirty();
+        g_discord_last_attempt = now > 9000 ? now - 9000 : 0;
+        discord_set_status(L"Discord did not confirm the update; reconnecting...");
+        return;
+    }
+    if (!g_discord_ready || g_discord_pending_nonce || now < g_discord_retry_at) return;
+    if (g_discord_last_update && now - g_discord_last_update < 1000) return;
+    /* Coalesce rapid Previous/Next presses into the latest playback snapshot. */
+    if (InterlockedCompareExchange(&g_discord_dirty, 0, 0) &&
+        now - g_discord_changed_at < 400) return;
     if (InterlockedCompareExchange(&g_discord_dirty, 0, 0) ||
         !g_discord_last_update || now - g_discord_last_update >= 15000) {
         if (!discord_send_presence()) {
@@ -579,6 +673,7 @@ static DWORD WINAPI playback_thread_proc(LPVOID param) {
     wchar_t *path = args ? args->path : NULL;
     BOOL video_audio = args && args->video_audio;
     LONG video_generation = args ? args->video_generation : 0;
+    LONG generation = args ? args->generation : 0;
     LONGLONG start_position = args ? args->start_position : 0;
     wchar_t compatible_path[MAX_PATH * 4] = L"";
     const wchar_t *decode_path = path;
@@ -835,12 +930,14 @@ done:
     if (video_audio && failed && !stopped) {
         PostMessageW(g_main, WM_APP_VIDEO_AUDIO_READY, 1, (LPARAM)video_generation);
     } else if (!video_audio && !stopped) {
-        PostMessageW(g_main, WM_APP_AUDIO_COMPLETE, (WPARAM)(failed ? 1 : 0), 0);
+        PostMessageW(g_main, WM_APP_AUDIO_COMPLETE, (WPARAM)(failed ? 1 : 0), (LPARAM)generation);
     }
     return 0;
 }
 
 static void stop_audio_decode_thread(void) {
+    /* A completed worker may already have posted before Skip/Seek stopped it. */
+    InterlockedIncrement(&g_playback_generation);
     if (g_playback_stop_event) SetEvent(g_playback_stop_event);
     if (g_video_audio_start_event) SetEvent(g_video_audio_start_event);
     EnterCriticalSection(&g_audio_lock);
@@ -875,6 +972,7 @@ static BOOL start_audio_decode_thread(const wchar_t *path, LONGLONG start_positi
     }
     args->start_position = max(0, start_position);
     args->video_audio = video_audio;
+    args->generation = InterlockedIncrement(&g_playback_generation);
     args->video_generation = video_audio
         ? InterlockedIncrement(&g_video_audio_generation) : 0;
 
@@ -1135,6 +1233,7 @@ static void player_seek_to(LONGLONG position) {
         if (g_child_window) PostMessageW(g_child_window, WM_APP_CHILD_SEEK,
                                          (WPARAM)position, 0);
         InterlockedExchange64(&g_player_position, position);
+        discord_mark_dirty();
         return;
     }
     if (g_video_player) {
@@ -1182,6 +1281,7 @@ static void player_seek_to(LONGLONG position) {
 }
 
 static BOOL play_queue_row(int row);
+static size_t initial_automatic_track(void);
 
 static void play_selected(void) {
     if (g_queue_view && g_page == PAGE_LIBRARY) {
@@ -1192,11 +1292,14 @@ static void play_selected(void) {
         return;
     }
     size_t idx = selected_track_index();
-    if (idx == (size_t)-1) {
-        set_status(L"Select a track first.");
-        return;
-    }
     reset_playback_queue(FALSE);
+    if (idx == (size_t)-1) {
+        idx = initial_automatic_track();
+        if (idx == (size_t)-1) {
+            set_status(L"No eligible media is available in this library or playlist.");
+            return;
+        }
+    }
     if (play_track_index_at(idx, 0, FALSE))
         append_playback_history(g_tracks[idx].path);
     populate_queue_view();
@@ -1504,7 +1607,8 @@ static BOOL build_shuffle_queue(void) {
             auto_queue_path_excluded(g_tracks[index].path) ||
             path_in_array(g_manual_queue, g_manual_queue_count,
                           g_tracks[index].path, 0) ||
-            (g_current_track_index < g_track_count && index == g_current_track_index))
+            (g_playing_path[0] && (g_is_playing || g_is_paused) &&
+             g_current_track_index < g_track_count && index == g_current_track_index))
             continue;
         pool[pool_count++] = index;
     }
@@ -1615,6 +1719,23 @@ static size_t adjacent_eligible_track(int direction) {
             return index;
     }
     return (size_t)-1;
+}
+
+static size_t initial_automatic_track(void) {
+    if (g_shuffle_mode != SHUFFLE_OFF) return next_queued_track();
+
+    /* Start anywhere in the visible library/playlist. With shuffle off,
+       subsequent Next actions continue in the saved media order. */
+    size_t choice = (size_t)-1, eligible = 0;
+    int rows = ListView_GetItemCount(g_list);
+    for (int row = 0; row < rows; ++row) {
+        size_t index = track_index_for_row(row);
+        if (index == (size_t)-1 ||
+            current_context_path_is_blacklisted(g_tracks[index].path) ||
+            auto_queue_path_excluded(g_tracks[index].path)) continue;
+        if ((size_t)rand() % ++eligible == 0) choice = index;
+    }
+    return choice;
 }
 
 static BOOL play_history_position(size_t cursor) {

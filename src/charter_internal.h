@@ -35,6 +35,7 @@
 #include <urlmon.h>
 #include <wchar.h>
 #include <wctype.h>
+#include <ctype.h>
 #include <stdint.h>
 #include <time.h>
 #include "../resources/resource.h"
@@ -75,7 +76,7 @@
 #define APP_TITLE        L"Charter Media Player"
 #define APP_RELEASE_VERSION L"R 1.1.0"
 #define APP_RELEASE_NAME L"Call To ORDER"
-#define APP_BUILD_NUMBER L"1034-PRIVACY"
+#define APP_BUILD_NUMBER L"1035-PLAY"
 #define APP_REGISTERED_NAME L"Charter Media Player"
 #define APP_COPYDATA_OPEN_MEDIA 0x434D504DUL
 
@@ -463,6 +464,8 @@ static HANDLE g_discord_pipe = INVALID_HANDLE_VALUE;
 static ULONGLONG g_discord_last_attempt;
 static ULONGLONG g_discord_last_update;
 static volatile LONG g_discord_dirty = 1;
+static ULONGLONG g_discord_revision;
+static ULONGLONG g_discord_changed_at;
 static ULONGLONG g_discord_nonce;
 static wchar_t g_playing_path[MAX_PATH * 4] = L"";
 static wchar_t g_playing_title[768] = L"";
@@ -522,6 +525,7 @@ static CRITICAL_SECTION g_audio_lock;
 static volatile LONG64 g_player_position;
 static volatile LONG64 g_player_duration;
 static volatile LONG g_playback_failed;
+static volatile LONG g_playback_generation;
 static IMFPMediaPlayer *g_video_player;
 static HANDLE g_video_audio_start_event;
 static BOOL g_video_uses_custom_audio;
@@ -605,6 +609,9 @@ static size_t track_index_for_row(int row);
 static size_t track_index_for_path(const wchar_t *path);
 static BOOL path_in_array(wchar_t **paths, size_t count, const wchar_t *path,
                           size_t start);
+static void clear_path_array(wchar_t ***paths, size_t *count);
+static BOOL set_track_liked(size_t index, BOOL value);
+static void populate_list_preserving_position(void);
 static BOOL auto_queue_path_excluded(const wchar_t *path);
 static BOOL build_shuffle_queue(void);
 static BOOL append_playback_history(const wchar_t *path);

@@ -1313,9 +1313,6 @@ static LRESULT list_custom_draw(NMLVCUSTOMDRAW *cd) {
             RECT marker = { bounds.left, bounds.top + S(5), bounds.left + S(4), bounds.bottom - S(5) };
             fill_round_rect(dc, marker, S(2), C_ACCENT);
         }
-        if (!queue && g_list_dragging && row == g_list_drag_target)
-            draw_line(dc, bounds.left, bounds.top, bounds.right, bounds.top, C_ACCENT, S(2));
-
         RECT icon_rc, title_rc, artist_rc, actions_rc = {0};
         ListView_GetSubItemRect(list, row, 0, LVIR_BOUNDS, &icon_rc);
         ListView_GetSubItemRect(list, row, 1, LVIR_BOUNDS, &title_rc);
@@ -1396,6 +1393,17 @@ static LRESULT list_custom_draw(NMLVCUSTOMDRAW *cd) {
         }
         draw_line(dc, bounds.left, bounds.bottom - 1, bounds.right, bounds.bottom - 1,
                   C_BORDER_SOFT, 1);
+        if (!queue && g_list_dragging && row == g_list_drag_target) {
+            /* The move operation inserts after the target when moving down.
+               Keep the entire marker inside that row's repaint bounds. */
+            int thickness = min(bounds.bottom - bounds.top, max(1, S(2)));
+            BOOL after = g_list_drag_start < g_list_drag_target;
+            RECT marker = { bounds.left, after ? bounds.bottom - thickness : bounds.top,
+                            bounds.right, after ? bounds.bottom : bounds.top + thickness };
+            HBRUSH marker_brush = CreateSolidBrush(C_ACCENT);
+            FillRect(dc, &marker, marker_brush);
+            DeleteObject(marker_brush);
+        }
         return CDRF_SKIPDEFAULT;
     }
 
@@ -1416,7 +1424,9 @@ static void update_button_enabled_state(void) {
         cgapi_set_text(g_download, label);
     }
 
-    if (g_play) EnableWindow(g_play, has_selection || g_current_track_index < g_track_count ||
+    if (g_play) EnableWindow(g_play, has_selection ||
+                             (g_playing_path[0] && (g_is_playing || g_is_paused)) ||
+                             ListView_GetItemCount(g_list) > 0 ||
                              (g_queue_view && g_queue_view_entry_count > 0) ||
                              (g_micro_mode && g_micro_media_path[0]));
     if (g_previous) EnableWindow(g_previous,
@@ -1836,7 +1846,7 @@ static void handle_row_action(const NMLISTVIEW *click) {
         remove_selected_from_active_playlist();
     } else if (g_page == PAGE_LIBRARY && slot == 3) {
         select_only_list_row(click->iItem);
-        show_add_to_playlist_menu();
+        show_add_to_playlist_menu(g_list);
     } else if (g_page == PAGE_LIBRARY && slot == 4) {
         wchar_t args[MAX_PATH * 4 + 32];
         swprintf(args, ARRAY_LEN(args), L"/select,\"%ls\"", g_tracks[index].path);
@@ -1865,19 +1875,23 @@ static void show_track_queue_menu(HWND list, int row, POINT screen) {
 
     HMENU menu = CreatePopupMenu();
     if (!menu) return;
-    enum { MENU_QUEUE_ADD = 7001, MENU_QUEUE_NEXT, MENU_QUEUE_REMOVE };
+    enum { MENU_QUEUE_ADD = 7001, MENU_QUEUE_NEXT, MENU_QUEUE_REMOVE, MENU_PLAYLIST_ADD };
     AppendMenuW(menu, MF_STRING, MENU_QUEUE_ADD, L"Add to queue");
     AppendMenuW(menu, MF_STRING, MENU_QUEUE_NEXT, L"Queue next");
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(menu, MF_STRING |
         ((list == g_queue_list || queue_path_is_pending(path)) ? 0 : MF_GRAYED),
         MENU_QUEUE_REMOVE, L"Remove from current queue");
+    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(menu, MF_STRING, MENU_PLAYLIST_ADD, L"Add to playlist...");
     SetForegroundWindow(g_main);
     UINT choice = TrackPopupMenu(menu,
         TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RIGHTBUTTON,
         screen.x, screen.y, 0, g_main, NULL);
     DestroyMenu(menu);
-    if (choice == MENU_QUEUE_ADD || choice == MENU_QUEUE_NEXT) {
+    if (choice == MENU_PLAYLIST_ADD) {
+        show_add_to_playlist_menu(list);
+    } else if (choice == MENU_QUEUE_ADD || choice == MENU_QUEUE_NEXT) {
         BOOL next = choice == MENU_QUEUE_NEXT;
         if (enqueue_manual_track(path, next))
             set_status(next ? L"Track queued next." : L"Track added to queue.");
@@ -2298,7 +2312,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                     set_status(L"Playlist updated.");
                 }
             } else if (id == ID_ADD_PLAYLIST && code == BN_CLICKED) {
-                show_add_to_playlist_menu();
+                show_add_to_playlist_menu(g_list);
                 update_button_enabled_state();
             } else if (id == ID_REMOVE_PLAYLIST && code == BN_CLICKED) {
                 if (delete_active_playlist()) {
@@ -2523,6 +2537,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             return 0;
 
         case WM_APP_AUDIO_COMPLETE: {
+            if ((LONG)lParam != InterlockedCompareExchange(&g_playback_generation, 0, 0))
+                return 0;
             BOOL failed = wParam != 0;
             if (failed) {
                 BOOL return_to_micro = g_external_launch && g_external_playback;
@@ -2712,6 +2728,11 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                         free(track->artist);
                         track->title = new_title;
                         track->artist = new_artist;
+                        if (_wcsicmp(g_playing_path, track->path) == 0) {
+                            set_playing_snapshot_values(track->path, track->title,
+                                                        track->artist, track->is_video);
+                            discord_mark_dirty();
+                        }
                     } else {
                         free(new_title);
                         free(new_artist);
