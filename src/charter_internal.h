@@ -180,6 +180,8 @@
 
 #define WM_APP_DOWNLOAD_UPDATE (WM_APP + 20)
 #define WM_APP_DOWNLOAD_DONE   (WM_APP + 21)
+#define WM_APP_PLAYLIST_ENTRY  (WM_APP + 73)
+#define DOWNLOAD_REFRESH_TIMER 6
 #define WM_APP_MATCH_READY     (WM_APP + 23)
 #define WM_APP_TOOLS_DONE      (WM_APP + 22)
 #define WM_APP_AUDIO_COMPLETE  (WM_APP + 40)
@@ -560,7 +562,8 @@ static wchar_t g_pending_external_path[MAX_PATH * 4] = L"";
 static int g_download_percent = -1;
 
 enum DownloadProgressKind {
-    DOWNLOAD_LOG = 0, DOWNLOAD_ITEM, DOWNLOAD_TRANSFER, DOWNLOAD_PROCESSING, DOWNLOAD_SAVED
+    DOWNLOAD_LOG = 0, DOWNLOAD_ITEM, DOWNLOAD_TRANSFER, DOWNLOAD_PROCESSING, DOWNLOAD_SAVED,
+    DOWNLOAD_WAITING
 };
 
 typedef struct DownloadUpdate {
@@ -594,6 +597,7 @@ typedef struct LibraryBatchResult {
 
 static BOOL create_directory_if_needed(const wchar_t *path);
 static BOOL file_exists(const wchar_t *path);
+static BOOL valid_youtube_id(const wchar_t *id);
 static void start_install_tools(void);
 static Track *selected_track(void);
 static void populate_list(void);

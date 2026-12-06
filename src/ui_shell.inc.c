@@ -1083,7 +1083,8 @@ static void paint_main(HWND hwnd, HDC dc) {
         fill_round_rect(dc, panels.queue, S(9), C_CARD_ALT);
         fill_round_rect(dc, panels.search, S(9), C_CARD_ALT);
         wchar_t queue_title[96];
-        swprintf(queue_title, ARRAY_LEN(queue_title), L"Download queue (%zu)", g_download_job_count);
+        swprintf(queue_title, ARRAY_LEN(queue_title), L"Downloads (%zu running, %zu queued)",
+                 g_download_active_count, g_download_job_count - g_download_active_count);
         RECT queue_title_rc = { panels.queue.left + S(12), S(305), panels.queue.right - S(12), S(336) };
         draw_text_line(dc, queue_title, queue_title_rc, g_font_body_semibold, C_TEXT,
                        DT_LEFT | DT_VCENTER | DT_SINGLELINE);
@@ -1123,7 +1124,8 @@ static void paint_main(HWND hwnd, HDC dc) {
                 wchar_t detail[352];
                 const wchar_t *phase = job->phase == DOWNLOAD_TRANSFER ? L"Downloading" :
                     job->phase == DOWNLOAD_PROCESSING ? L"Processing" :
-                    job->phase == DOWNLOAD_SAVED ? L"Saved" : L"Preparing";
+                    job->phase == DOWNLOAD_SAVED ? L"Saved" :
+                    job->phase == DOWNLOAD_WAITING ? L"Queued" : L"Preparing";
                 if (job->playlist_index > 0 && job->playlist_total > 0)
                     swprintf(detail, ARRAY_LEN(detail), L"%ls  |  %ls  |  Song %d of %d",
                              job->format, phase, job->playlist_index, job->playlist_total);
@@ -2625,6 +2627,12 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             return 0;
 
         case WM_TIMER:
+            if (wParam == DOWNLOAD_REFRESH_TIMER) {
+                KillTimer(hwnd, DOWNLOAD_REFRESH_TIMER);
+                g_download_refresh_pending = FALSE;
+                refresh_library();
+                return 0;
+            }
             if (wParam == 1 && g_standalone_role == STANDALONE_VIDEO &&
                 g_standalone_parent && IsWindow(g_standalone_parent)) {
                 PostMessageW(g_standalone_parent, WM_APP_CHILD_POSITION,
@@ -2835,40 +2843,12 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             return 0;
         }
 
-        case WM_APP_DOWNLOAD_DONE: {
-            DWORD exit_code = (DWORD)wParam;
-            DownloadJob *job = (DownloadJob *)lParam;
-            wchar_t error[1024] = L"";
-            unsigned job_id = job ? job->id : 0;
-            if (job) {
-                wcsncpy(error, job->last_error, ARRAY_LEN(error) - 1);
-                if (job->process) CloseHandle(job->process);
-                if (job->thread) CloseHandle(job->thread);
-                forget_download_job(job);
-                free(job->command);
-                free(job);
-            }
-            LONG remaining = InterlockedDecrement(&g_downloading);
-            if (remaining < 0) { InterlockedExchange(&g_downloading, 0); remaining = 0; }
-
-            if (exit_code == 0) {
-                wchar_t done[256];
-                swprintf(done, ARRAY_LEN(done),
-                         L"Download #%u finished. %ld download%ls still active.",
-                         job_id, remaining, remaining == 1 ? L"" : L"s");
-                set_download_status(done, 100);
-                refresh_library();
-            } else if (exit_code == 2) {
-                set_download_status(L"Download cancelled.", -1);
-            } else if (error[0]) {
-                set_download_status(error, -1);
-            } else {
-                set_download_status(L"The source could not be downloaded. Try another link or try again later.", -1);
-            }
-            update_button_enabled_state();
-            InvalidateRect(hwnd, NULL, FALSE);
+        case WM_APP_PLAYLIST_ENTRY:
+            handle_playlist_entry((PlaylistDownloadEntry *)lParam);
             return 0;
-        }
+        case WM_APP_DOWNLOAD_DONE:
+            complete_download_job((DWORD)wParam, (DownloadJob *)lParam);
+            return 0;
 
         case WM_APP_MATCH_READY:
             handle_match_ready((MatchRequest *)lParam);

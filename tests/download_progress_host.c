@@ -21,8 +21,9 @@ static int deliver(DownloadJob *job, const char *line) {
 
 int wmain(int argc, wchar_t **argv) {
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
-    if (argc == 2 && !wcscmp(argv[1], L"--args")) {
-        const wchar_t *args = download_progress_args();
+    if (argc == 2 && (!wcscmp(argv[1], L"--args") || !wcscmp(argv[1], L"--playlist-args"))) {
+        const wchar_t *args = !wcscmp(argv[1], L"--playlist-args")
+            ? playlist_discovery_args() : download_progress_args();
         char bytes[8192];
         int size = WideCharToMultiByte(CP_UTF8, 0, args, -1, bytes, sizeof(bytes), NULL, NULL);
         assert(size > 0);

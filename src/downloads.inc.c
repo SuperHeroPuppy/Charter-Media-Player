@@ -397,10 +397,21 @@ static int parse_progress_percent(const wchar_t *line) {
     return -1;
 }
 
+typedef struct DownloadBatch DownloadBatch;
+
 typedef struct DownloadJob {
     wchar_t *command;
     HANDLE process;
     HANDLE thread;
+    HANDLE process_group;
+    DownloadBatch *batch;
+    BOOL running;
+    BOOL discovering_playlist;
+    BOOL playlist_item;
+    BOOL use_playlist_index;
+    BOOL discovery_failed;
+    size_t discovered_entries;
+    size_t skipped_entries;
     unsigned id;
     wchar_t url[4096];
     wchar_t source[32];
@@ -533,8 +544,10 @@ static void apply_download_progress(DownloadJob *job, const DownloadUpdate *upda
             wcsncpy(job->title, update->title, ARRAY_LEN(job->title) - 1);
             job->title[ARRAY_LEN(job->title) - 1] = 0;
         }
-        job->playlist_index = update->playlist_index;
-        job->playlist_total = update->playlist_total;
+        if (!job->playlist_item) {
+            job->playlist_index = update->playlist_index;
+            job->playlist_total = update->playlist_total;
+        }
         if (update->kind == DOWNLOAD_ITEM || update->kind == DOWNLOAD_TRANSFER ||
             update->downloaded_bytes || update->total_bytes) {
             job->downloaded_bytes = update->downloaded_bytes;
@@ -553,7 +566,9 @@ static void download_transfer_details(const DownloadJob *job, wchar_t *out, size
     human_size(job->downloaded_bytes, downloaded, ARRAY_LEN(downloaded));
     human_size(job->total_bytes, total, ARRAY_LEN(total));
     human_size((ULONGLONG)job->bytes_per_second, speed, ARRAY_LEN(speed));
-    if (job->phase == DOWNLOAD_ITEM || job->phase == DOWNLOAD_LOG) {
+    if (job->phase == DOWNLOAD_WAITING) {
+        wcsncpy(out, L"Waiting for a download slot...", capacity - 1); out[capacity - 1] = 0;
+    } else if (job->phase == DOWNLOAD_ITEM || job->phase == DOWNLOAD_LOG) {
         wcsncpy(out, L"Waiting for song information...", capacity - 1); out[capacity - 1] = 0;
     } else if (job->phase == DOWNLOAD_PROCESSING) {
         wcsncpy(out, L"Processing and saving media...", capacity - 1); out[capacity - 1] = 0;
@@ -573,6 +588,8 @@ static void download_transfer_details(const DownloadJob *job, wchar_t *out, size
     }
 }
 
+#include "download_queue.inc.c"
+
 static void post_utf8_line(DownloadJob *job, const char *line, int len) {
     if (!line || len <= 0) return;
     while (len > 0 && (line[len - 1] == '\r' || line[len - 1] == '\n')) len--;
@@ -584,6 +601,13 @@ static void post_utf8_line(DownloadJob *job, const char *line, int len) {
     if (!wide) return;
     MultiByteToWideChar(CP_UTF8, 0, line, len, wide, needed);
     wide[needed] = L'\0';
+
+    if (job && job->discovering_playlist &&
+        !wcsncmp(wide, L"__CHARTER_ENTRY__\t", 18)) {
+        post_playlist_entry(job, wide);
+        free(wide);
+        return;
+    }
 
     if (job && !wcsncmp(wide, L"__CHARTER_", 10)) {
         DownloadUpdate *update = (DownloadUpdate *)calloc(1, sizeof(*update));
@@ -620,26 +644,6 @@ static void post_utf8_line(DownloadJob *job, const char *line, int len) {
     free(wide);
 }
 
-static DownloadJob *g_download_jobs[32];
-static size_t g_download_job_count;
-static unsigned g_next_download_id = 1;
-
-static void remember_download_job(DownloadJob *job) {
-    if (job && g_download_job_count < ARRAY_LEN(g_download_jobs))
-        g_download_jobs[g_download_job_count++] = job;
-}
-
-static void forget_download_job(DownloadJob *job) {
-    for (size_t i = 0; i < g_download_job_count; ++i) {
-        if (g_download_jobs[i] != job) continue;
-        if (i + 1 < g_download_job_count)
-            memmove(&g_download_jobs[i], &g_download_jobs[i + 1],
-                    (g_download_job_count - i - 1) * sizeof(g_download_jobs[0]));
-        --g_download_job_count;
-        return;
-    }
-}
-
 static DWORD WINAPI download_thread_proc(LPVOID param) {
     DownloadJob *job = (DownloadJob *)param;
     if (!job || !job->command) {
@@ -661,31 +665,65 @@ static DWORD WINAPI download_thread_proc(LPVOID param) {
     }
     SetHandleInformation(read_pipe, HANDLE_FLAG_INHERIT, 0);
 
-    STARTUPINFOW si;
+    STARTUPINFOEXW si;
     PROCESS_INFORMATION pi;
     ZeroMemory(&si, sizeof(si));
     ZeroMemory(&pi, sizeof(pi));
-    si.cb = sizeof(si);
-    si.dwFlags = STARTF_USESTDHANDLES;
-    si.hStdOutput = write_pipe;
-    si.hStdError = write_pipe;
-    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-
-    BOOL ok = CreateProcessW(NULL, job->command, NULL, NULL, TRUE,
-                             CREATE_NO_WINDOW, NULL, NULL, &si, &pi);
+    si.StartupInfo.cb = sizeof(si);
+    si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    si.StartupInfo.hStdOutput = write_pipe;
+    si.StartupInfo.hStdError = write_pipe;
+    HANDLE input = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                               &sa, OPEN_EXISTING, 0, NULL);
+    si.StartupInfo.hStdInput = input;
+    SIZE_T attribute_size = 0;
+    InitializeProcThreadAttributeList(NULL, 1, 0, &attribute_size);
+    si.lpAttributeList = malloc(attribute_size);
+    BOOL attributes_ready = si.lpAttributeList &&
+        InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &attribute_size);
+    HANDLE inherited[] = {write_pipe, input};
+    BOOL prepared = attributes_ready && input != INVALID_HANDLE_VALUE &&
+        UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                  inherited, sizeof(inherited), NULL, NULL);
+    HANDLE group = CreateJobObjectW(NULL, NULL);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = {0};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    prepared = prepared && group && SetInformationJobObject(group,
+        JobObjectExtendedLimitInformation, &limits, sizeof(limits));
+    BOOL ok = prepared && !InterlockedCompareExchange(&g_download_stopping, 0, 0) &&
+        CreateProcessW(NULL, job->command, NULL, NULL, TRUE,
+            CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT,
+            NULL, NULL, &si.StartupInfo, &pi);
+    if (attributes_ready) DeleteProcThreadAttributeList(si.lpAttributeList);
+    free(si.lpAttributeList);
     CloseHandle(write_pipe);
+    if (input != INVALID_HANDLE_VALUE) CloseHandle(input);
+    if (ok && !AssignProcessToJobObject(group, pi.hProcess)) {
+        TerminateProcess(pi.hProcess, 1);
+        CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+        ok = FALSE;
+    }
 
     if (!ok) {
         wchar_t message[256];
         swprintf(message, ARRAY_LEN(message), L"Could not start yt-dlp. Windows error %lu.", GetLastError());
         post_job_update(job, -1, message);
         CloseHandle(read_pipe);
+        if (group) CloseHandle(group);
         PostMessageW(g_main, WM_APP_DOWNLOAD_DONE, 1, (LPARAM)job);
         return 0;
     }
 
-    CloseHandle(pi.hThread);
+    AcquireSRWLockExclusive(&g_download_process_lock);
     job->process = pi.hProcess;
+    job->process_group = group;
+    if (InterlockedCompareExchange(&g_download_stopping, 0, 0)) TerminateJobObject(group, 2);
+    else if (ResumeThread(pi.hThread) == (DWORD)-1) {
+        wcscpy(job->last_error, L"Could not start the downloader process.");
+        TerminateJobObject(group, 1);
+    }
+    ReleaseSRWLockExclusive(&g_download_process_lock);
+    CloseHandle(pi.hThread);
 
     char buffer[2048];
     char line[8192];
@@ -714,32 +752,7 @@ static DWORD WINAPI download_thread_proc(LPVOID param) {
     return 0;
 }
 
-static void cancel_all_downloads(void) {
-    for (size_t i = 0; i < g_download_job_count; ++i)
-        if (g_download_jobs[i] && g_download_jobs[i]->process)
-            TerminateProcess(g_download_jobs[i]->process, 2);
-}
-
-static void shutdown_download_jobs(void) {
-    cancel_all_downloads();
-    for (size_t i = 0; i < g_download_job_count; ++i) {
-        DownloadJob *job = g_download_jobs[i];
-        if (!job) continue;
-        if (job->thread) WaitForSingleObject(job->thread, 3000);
-        if (job->process) CloseHandle(job->process);
-        if (job->thread) CloseHandle(job->thread);
-        free(job->command);
-        free(job);
-    }
-    g_download_job_count = 0;
-    InterlockedExchange(&g_downloading, 0);
-}
-
 static void start_download(void) {
-    if (g_download_job_count >= ARRAY_LEN(g_download_jobs)) {
-        set_download_status(L"The download queue is full. Wait for an active download to finish.", -1);
-        return;
-    }
     wchar_t url[4096];
     GetWindowTextW(g_url_edit, url, ARRAY_LEN(url));
     if (!url[0]) {
@@ -817,74 +830,7 @@ static void start_download(void) {
         return;
     }
 
-    wchar_t ffmpeg_arg[MAX_PATH * 4 + 64] = L"";
-    if (g_ffmpeg_path[0]) {
-        swprintf(ffmpeg_arg, ARRAY_LEN(ffmpeg_arg), L"--ffmpeg-location \"%ls\"", g_ffmpeg_path);
-    }
-
-    wchar_t js_arg[MAX_PATH * 4 + 96] = L"";
-    if (g_qjs_path[0]) {
-        swprintf(js_arg, ARRAY_LEN(js_arg),
-                 L"--no-js-runtimes --js-runtimes \"quickjs:%ls\"", g_qjs_path);
-    }
-
-    const wchar_t *fmt = format_args();
-    size_t command_cap = 16384;
-    wchar_t *command = (wchar_t *)calloc(command_cap, sizeof(wchar_t));
-    if (!command) {
-        set_download_status(L"Not enough memory to start the download.", -1);
-        return;
-    }
-
-    const wchar_t *playlist_arg = url_scope == DOWNLOAD_SCOPE_PLAYLIST
-        ? L"--yes-playlist" : L"--no-playlist";
-    swprintf(command, command_cap,
-             L"\"%ls\" --newline --no-color --encoding utf-8 --windows-filenames "
-             L"--ignore-errors --embed-metadata --write-info-json --no-overwrites "
-             L"%ls %ls %ls %ls %ls -P \"%ls\" "
-             L"-o \"%%(title)s [%%(id)s].%%(ext)s\" \"%ls\"",
-             g_ytdlp_path, playlist_arg, js_arg, ffmpeg_arg, fmt, download_progress_args(), g_library_root, url);
-
-    DownloadJob *job = (DownloadJob *)calloc(1, sizeof(DownloadJob));
-    if (!job) {
-        free(command);
-        set_download_status(L"Not enough memory to start the download.", -1);
-        return;
-    }
-    job->command = command;
-    job->id = g_next_download_id++;
-    wcsncpy(job->url, url, ARRAY_LEN(job->url) - 1);
-    wcsncpy(job->source, source_label(source), ARRAY_LEN(job->source) - 1);
-    if (_wcsicmp(g_download_format, L"MP4") == 0 &&
-        _wcsicmp(g_video_resolution, L"BEST") != 0) {
-        swprintf(job->format, ARRAY_LEN(job->format), L"MP4 · %lsp", g_video_resolution);
-    } else {
-        wcsncpy(job->format, g_download_format, ARRAY_LEN(job->format) - 1);
-    }
-    if (url_scope == DOWNLOAD_SCOPE_PLAYLIST)
-        wcsncat(job->format, L" playlist",
-                ARRAY_LEN(job->format) - wcslen(job->format) - 1);
-    wcscpy(job->status, L"Starting download...");
-    job->percent = -1;
-    job->eta_seconds = -1;
-
-    InterlockedIncrement(&g_downloading);
-    g_download_percent = 0;
-    wchar_t queued[128];
-    swprintf(queued, ARRAY_LEN(queued), L"Download #%u added. %ld active download%ls.",
-             job->id, InterlockedCompareExchange(&g_downloading, 0, 0),
-             InterlockedCompareExchange(&g_downloading, 0, 0) == 1 ? L"" : L"s");
-    set_download_status(queued, 0);
-
-    remember_download_job(job);
-    job->thread = CreateThread(NULL, 0, download_thread_proc, job, 0, NULL);
-    if (!job->thread) {
-        forget_download_job(job);
-        InterlockedDecrement(&g_downloading);
-        free(job->command);
-        free(job);
-        set_download_status(L"Could not create the downloader worker thread.", -1);
-    } else {
+    if (enqueue_download_request(url, source, url_scope == DOWNLOAD_SCOPE_PLAYLIST)) {
         SetWindowTextW(g_url_edit, L"");
         SetFocus(g_url_edit);
     }

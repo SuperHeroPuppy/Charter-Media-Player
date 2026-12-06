@@ -72,6 +72,18 @@ def main():
                         "entries": [dict(entry, id=f"fixture-{i}") for i in range(1, 4)]}
             info = directory / "fixture.info.json"
             info.write_text(json.dumps(metadata), encoding="utf-8")
+            discovery = subprocess.check_output([str(host), "--playlist-args"], env=environment).decode("utf-8")
+            listing = subprocess.run([str(downloader), "--ignore-config", "--no-cache-dir",
+                                      "--no-clean-info-json", "--newline", "--no-color", "--encoding", "utf-8",
+                                      *windows_arguments(discovery), "--load-info-json", str(info)],
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30, check=True)
+            entries = [line.split("\t") for line in listing.stdout.decode("utf-8").splitlines()
+                       if line.startswith("__CHARTER_ENTRY__\t")]
+            assert len(entries) == 3
+            for index, entry in enumerate(entries, 1):
+                assert len(entry) == 6 and int(entry[1]) == index and int(entry[2]) == 3
+                assert json.loads(entry[-1]).startswith("Fixture 日本")
+            assert not list(directory.glob("received-*.wav")), "Playlist expansion must not download media."
             result = subprocess.run([str(downloader), "--ignore-config", "--no-cache-dir",
                                      "--no-clean-info-json",
                                      "--newline", "--no-color", "--encoding", "utf-8", *arguments,
