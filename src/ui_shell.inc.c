@@ -1089,7 +1089,7 @@ static void paint_main(HWND hwnd, HDC dc) {
                        DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
         int row_y = panels.rows_top;
-        int row_h = S(66);
+        int row_h = S(90);
         int row_gap = S(7);
         size_t max_rows = download_panel_visible_rows(panels.queue, row_y, row_h);
         g_queue_scroll = min(g_queue_scroll, max(0, (int)g_download_job_count - (int)max_rows));
@@ -1117,17 +1117,33 @@ static void paint_main(HWND hwnd, HDC dc) {
                 draw_text_line(dc, number, number_rc, g_font_small_semibold, C_ACCENT,
                                DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 RECT url_rc = { item.left + S(50), item.top + S(6), item.right - S(58), item.top + S(29) };
-                draw_text_line(dc, job->url, url_rc, g_font_small_semibold, C_TEXT,
+                draw_text_line(dc, job->title[0] ? job->title : job->url, url_rc, g_font_small_semibold, C_TEXT,
                                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
                 wchar_t detail[352];
-                swprintf(detail, ARRAY_LEN(detail), L"%ls  ·  %ls  ·  %ls",
-                         job->source, job->format, job->status);
+                const wchar_t *phase = job->phase == DOWNLOAD_TRANSFER ? L"Downloading" :
+                    job->phase == DOWNLOAD_PROCESSING ? L"Processing" :
+                    job->phase == DOWNLOAD_SAVED ? L"Saved" : L"Preparing";
+                if (job->playlist_index > 0 && job->playlist_total > 0)
+                    swprintf(detail, ARRAY_LEN(detail), L"%ls  |  %ls  |  Song %d of %d",
+                             job->format, phase, job->playlist_index, job->playlist_total);
+                else if (job->playlist_index > 0)
+                    swprintf(detail, ARRAY_LEN(detail), L"%ls  |  %ls  |  Song %d",
+                             job->format, phase, job->playlist_index);
+                else swprintf(detail, ARRAY_LEN(detail), L"%ls  |  %ls  |  %ls",
+                              job->source, job->format, phase);
                 RECT detail_rc = { item.left + S(10), item.top + S(30), item.right - S(10), item.top + S(51) };
                 draw_text_line(dc, detail, detail_rc, g_font_small, C_TEXT_DIM,
                                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                wchar_t metrics[256];
+                download_transfer_details(job, metrics, ARRAY_LEN(metrics));
+                RECT metrics_rc = { item.left + S(10), item.top + S(52), item.right - S(10), item.top + S(74) };
+                draw_text_line(dc, metrics, metrics_rc, g_font_small, C_TEXT_DIM,
+                               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
                 wchar_t percent[24];
-                swprintf(percent, ARRAY_LEN(percent), L"%d%%", min(100, max(0, job->percent)));
+                if (job->percent >= 0)
+                    swprintf(percent, ARRAY_LEN(percent), L"%d%%", min(100, job->percent));
+                else wcscpy(percent, L"...");
                 RECT percent_rc = { item.right - S(54), item.top + S(7), item.right - S(10), item.top + S(29) };
                 draw_text_line(dc, percent, percent_rc, g_font_small_semibold, C_TEXT,
                                DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
@@ -2257,7 +2273,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                 }
                 if (PtInRect(&panels.queue, point)) {
                     int visible = download_panel_visible_rows(panels.queue,
-                                                               panels.rows_top, S(66));
+                                                               panels.rows_top, S(90));
                     g_queue_scroll = max(0, min(max(0, (int)g_download_job_count - visible),
                                                 g_queue_scroll + change));
                     InvalidateRect(hwnd, &panels.queue, FALSE);
@@ -2808,10 +2824,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                 if (updated_job) {
                     for (size_t i = 0; i < g_download_job_count; ++i) {
                         if (g_download_jobs[i] != updated_job) continue;
-                        wcsncpy(updated_job->status, update->text,
-                                ARRAY_LEN(updated_job->status) - 1);
-                        updated_job->status[ARRAY_LEN(updated_job->status) - 1] = L'\0';
-                        if (update->percent >= 0) updated_job->percent = update->percent;
+                        apply_download_progress(updated_job, update);
+                        invalidate_download_progress();
                         break;
                     }
                 }

@@ -36,6 +36,7 @@
 #include <wchar.h>
 #include <wctype.h>
 #include <ctype.h>
+#include <limits.h>
 #include <stdint.h>
 #include <time.h>
 #include "../resources/resource.h"
@@ -558,10 +559,22 @@ static BOOL g_pending_playback_external;
 static wchar_t g_pending_external_path[MAX_PATH * 4] = L"";
 static int g_download_percent = -1;
 
+enum DownloadProgressKind {
+    DOWNLOAD_LOG = 0, DOWNLOAD_ITEM, DOWNLOAD_TRANSFER, DOWNLOAD_PROCESSING, DOWNLOAD_SAVED
+};
+
 typedef struct DownloadUpdate {
     void *job;
     int percent;
     wchar_t text[768];
+    enum DownloadProgressKind kind;
+    wchar_t title[512];
+    ULONGLONG downloaded_bytes;
+    ULONGLONG total_bytes;
+    double bytes_per_second;
+    int eta_seconds;
+    int playlist_index;
+    int playlist_total;
 } DownloadUpdate;
 
 typedef struct LibraryItemResult {

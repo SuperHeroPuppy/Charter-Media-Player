@@ -13,13 +13,7 @@ static void set_status(const wchar_t *text) {
     }
 }
 
-static void set_download_status(const wchar_t *text, int percent) {
-    if (!text) text = L"";
-    if (percent == g_download_percent && wcscmp(g_download_status, text) == 0)
-        return;
-    wcsncpy(g_download_status, text, ARRAY_LEN(g_download_status) - 1);
-    g_download_status[ARRAY_LEN(g_download_status) - 1] = L'\0';
-    g_download_percent = percent;
+static void invalidate_download_progress(void) {
     if (g_main && g_page == PAGE_DOWNLOADS) {
         RECT card;
         GetClientRect(g_main, &card);
@@ -29,6 +23,16 @@ static void set_download_status(const wchar_t *text, int percent) {
         card.bottom -= S(104) + S(24);
         InvalidateRect(g_main, &card, FALSE);
     }
+}
+
+static void set_download_status(const wchar_t *text, int percent) {
+    if (!text) text = L"";
+    if (percent == g_download_percent && wcscmp(g_download_status, text) == 0)
+        return;
+    wcsncpy(g_download_status, text, ARRAY_LEN(g_download_status) - 1);
+    g_download_status[ARRAY_LEN(g_download_status) - 1] = L'\0';
+    g_download_percent = percent;
+    invalidate_download_progress();
 }
 
 static BOOL file_exists(const wchar_t *path) {
@@ -402,10 +406,172 @@ typedef struct DownloadJob {
     wchar_t source[32];
     wchar_t format[64];
     wchar_t status[256];
+    wchar_t title[512];
+    enum DownloadProgressKind phase;
+    ULONGLONG downloaded_bytes;
+    ULONGLONG total_bytes;
+    double bytes_per_second;
+    int eta_seconds;
+    int playlist_index;
+    int playlist_total;
     int percent;
     ULONGLONG last_progress_update;
     wchar_t last_error[1024];
 } DownloadJob;
+
+/* Stable, tab-separated numeric fields followed by a JSON-escaped title.
+   Prints do not simulate, suppress transfer progress, or change playlist scope. */
+static const wchar_t *download_progress_args(void) {
+    return L"--no-simulate --progress --progress-delta 0.1 "
+        L"--print \"before_dl:__CHARTER_ITEM__\t%(playlist_index,playlist_autonumber|0)s\t%(playlist_count,n_entries|0)s\t%(title)j\" "
+        L"--progress-template \"download:__CHARTER_TRANSFER__\t%(progress.status)s\t%(progress.downloaded_bytes|0)s\t%(progress.total_bytes,progress.total_bytes_estimate|0)s\t%(progress.speed|0)s\t%(progress.eta|-1)s\t%(info.playlist_index,info.playlist_autonumber|0)s\t%(info.playlist_count,info.n_entries|0)s\t%(info.title)j\" "
+        L"--progress-template \"postprocess:__CHARTER_PROCESSING__\t%(info.playlist_index,info.playlist_autonumber|0)s\t%(info.playlist_count,info.n_entries|0)s\t%(info.title)j\" "
+        L"--print \"after_move:__CHARTER_SAVED__\t%(playlist_index,playlist_autonumber|0)s\t%(playlist_count,n_entries|0)s\t%(title)j\"";
+}
+
+static BOOL download_title_from_json(const wchar_t *json, wchar_t *out, size_t capacity) {
+    if (!json || *json++ != L'"' || !capacity) return FALSE;
+    size_t used = 0;
+    while (*json && *json != L'"') {
+        wchar_t c = *json++;
+        if (c == L'\\') {
+            c = *json++;
+            if (!c) return FALSE;
+            if (c == L'u') {
+                unsigned value = 0;
+                for (int i = 0; i < 4; ++i) {
+                    wchar_t digit = *json;
+                    if (!digit) return FALSE;
+                    unsigned n = digit >= L'0' && digit <= L'9' ? (unsigned)(digit - L'0') :
+                        digit >= L'a' && digit <= L'f' ? (unsigned)(digit - L'a' + 10) :
+                        digit >= L'A' && digit <= L'F' ? (unsigned)(digit - L'A' + 10) : 16;
+                    if (n > 15) return FALSE;
+                    value = value * 16 + n;
+                    ++json;
+                }
+                c = (wchar_t)value;
+            } else if (c == L'n' || c == L'r' || c == L't' || c == L'b' || c == L'f') c = L' ';
+            else if (c != L'"' && c != L'\\' && c != L'/') return FALSE;
+        }
+        if (c < L' ') c = L' ';
+        if (used + 1 < capacity) out[used++] = c;
+    }
+    if (*json != L'"' || json[1]) return FALSE;
+    out[used] = 0;
+    return TRUE;
+}
+
+static double download_number(const wchar_t *field, double fallback) {
+    if (!field || !*field) return fallback;
+    wchar_t *end;
+    double number = wcstod(field, &end);
+    return end != field && !*end && number >= 0 && number < 1e18 ? number : fallback;
+}
+
+static BOOL parse_download_progress(wchar_t *line, DownloadUpdate *update) {
+    const wchar_t *prefix = NULL;
+    int fields = 3;
+    if (!wcsncmp(line, L"__CHARTER_ITEM__\t", 17)) {
+        prefix = L"__CHARTER_ITEM__\t"; update->kind = DOWNLOAD_ITEM;
+    } else if (!wcsncmp(line, L"__CHARTER_TRANSFER__\t", 21)) {
+        prefix = L"__CHARTER_TRANSFER__\t"; update->kind = DOWNLOAD_TRANSFER; fields = 8;
+    } else if (!wcsncmp(line, L"__CHARTER_PROCESSING__\t", 23)) {
+        prefix = L"__CHARTER_PROCESSING__\t"; update->kind = DOWNLOAD_PROCESSING;
+    } else if (!wcsncmp(line, L"__CHARTER_SAVED__\t", 18)) {
+        prefix = L"__CHARTER_SAVED__\t"; update->kind = DOWNLOAD_SAVED;
+    } else return FALSE;
+    wchar_t *parts[8];
+    parts[0] = line + wcslen(prefix);
+    for (int i = 1; i < fields; ++i) {
+        wchar_t *tab = wcschr(parts[i - 1], L'\t');
+        if (!tab) return FALSE;
+        *tab = 0; parts[i] = tab + 1;
+    }
+    int metadata = fields - 3;
+    double index = download_number(parts[metadata], 0);
+    double total = download_number(parts[metadata + 1], 0);
+    update->playlist_index = index < INT_MAX ? (int)index : 0;
+    update->playlist_total = total < INT_MAX ? (int)total : 0;
+    /* yt-dlp also reports playlist-level postprocessors after the last song.
+       They must not replace that song with the playlist's title or reset it. */
+    if (update->kind == DOWNLOAD_PROCESSING && update->playlist_total > 0 &&
+        update->playlist_index == 0) return FALSE;
+    /* An oversized title may be truncated by the pipe buffer. Numeric progress
+       remains useful and the previously received title is retained. */
+    if (!download_title_from_json(parts[fields - 1], update->title, ARRAY_LEN(update->title)))
+        update->title[0] = 0;
+    update->percent = -1;
+    update->eta_seconds = -1;
+    const wchar_t *status = L"Preparing song...";
+    if (update->kind == DOWNLOAD_TRANSFER) {
+        update->downloaded_bytes = (ULONGLONG)download_number(parts[1], 0);
+        update->total_bytes = (ULONGLONG)download_number(parts[2], 0);
+        update->bytes_per_second = download_number(parts[3], 0);
+        double eta = download_number(parts[4], -1);
+        update->eta_seconds = eta < INT_MAX ? (int)eta : -1;
+        if (update->total_bytes)
+            update->percent = (int)min(100.0, (double)update->downloaded_bytes * 100.0 / update->total_bytes);
+        if (!wcscmp(parts[0], L"finished")) {
+            update->percent = 100;
+            update->kind = DOWNLOAD_PROCESSING;
+        }
+        status = update->kind == DOWNLOAD_PROCESSING ? L"Processing media..." : L"Downloading...";
+    } else if (update->kind == DOWNLOAD_PROCESSING) status = L"Processing media...";
+    else if (update->kind == DOWNLOAD_SAVED) {
+        status = L"Saved to library";
+        update->percent = 100;
+    }
+    wcsncpy(update->text, status, ARRAY_LEN(update->text) - 1);
+    return TRUE;
+}
+
+static void apply_download_progress(DownloadJob *job, const DownloadUpdate *update) {
+    wcsncpy(job->status, update->text, ARRAY_LEN(job->status) - 1);
+    job->status[ARRAY_LEN(job->status) - 1] = 0;
+    if (update->kind != DOWNLOAD_LOG) {
+        if (update->title[0]) {
+            wcsncpy(job->title, update->title, ARRAY_LEN(job->title) - 1);
+            job->title[ARRAY_LEN(job->title) - 1] = 0;
+        }
+        job->playlist_index = update->playlist_index;
+        job->playlist_total = update->playlist_total;
+        if (update->kind == DOWNLOAD_ITEM || update->kind == DOWNLOAD_TRANSFER ||
+            update->downloaded_bytes || update->total_bytes) {
+            job->downloaded_bytes = update->downloaded_bytes;
+            job->total_bytes = update->total_bytes;
+            job->bytes_per_second = update->bytes_per_second;
+            job->eta_seconds = update->eta_seconds;
+            job->percent = update->percent;
+        } else if (update->percent >= 0) job->percent = update->percent;
+        job->phase = update->kind;
+    } else if (update->percent >= 0) job->percent = update->percent;
+}
+
+static void download_transfer_details(const DownloadJob *job, wchar_t *out, size_t capacity) {
+    if (!capacity) return;
+    wchar_t downloaded[64], total[64], speed[64], eta[64] = L"";
+    human_size(job->downloaded_bytes, downloaded, ARRAY_LEN(downloaded));
+    human_size(job->total_bytes, total, ARRAY_LEN(total));
+    human_size((ULONGLONG)job->bytes_per_second, speed, ARRAY_LEN(speed));
+    if (job->phase == DOWNLOAD_ITEM || job->phase == DOWNLOAD_LOG) {
+        wcsncpy(out, L"Waiting for song information...", capacity - 1); out[capacity - 1] = 0;
+    } else if (job->phase == DOWNLOAD_PROCESSING) {
+        wcsncpy(out, L"Processing and saving media...", capacity - 1); out[capacity - 1] = 0;
+    } else if (job->phase == DOWNLOAD_SAVED) {
+        wcsncpy(out, L"Saved. Finishing this download...", capacity - 1); out[capacity - 1] = 0;
+    } else {
+        if (job->eta_seconds >= 0) {
+            int seconds = job->eta_seconds;
+            if (seconds >= 3600) swprintf(eta, ARRAY_LEN(eta), L"  |  %d:%02d:%02d left", seconds / 3600, seconds / 60 % 60, seconds % 60);
+            else swprintf(eta, ARRAY_LEN(eta), L"  |  %d:%02d left", seconds / 60, seconds % 60);
+        }
+        wchar_t amount[144];
+        if (job->total_bytes) swprintf(amount, ARRAY_LEN(amount), L"%ls / %ls", downloaded, total);
+        else wcscpy(amount, downloaded);
+        if (job->bytes_per_second > 0) swprintf(out, capacity, L"%ls  |  %ls/s%ls", amount, speed, eta);
+        else swprintf(out, capacity, L"%ls  |  Calculating speed...%ls", amount, eta);
+    }
+}
 
 static void post_utf8_line(DownloadJob *job, const char *line, int len) {
     if (!line || len <= 0) return;
@@ -418,6 +584,23 @@ static void post_utf8_line(DownloadJob *job, const char *line, int len) {
     if (!wide) return;
     MultiByteToWideChar(CP_UTF8, 0, line, len, wide, needed);
     wide[needed] = L'\0';
+
+    if (job && !wcsncmp(wide, L"__CHARTER_", 10)) {
+        DownloadUpdate *update = (DownloadUpdate *)calloc(1, sizeof(*update));
+        if (update && parse_download_progress(wide, update)) {
+            ULONGLONG now = GetTickCount64();
+            BOOL throttled = update->kind == DOWNLOAD_TRANSFER &&
+                now - job->last_progress_update < 100;
+            if (!throttled) {
+                update->job = job;
+                if (update->kind == DOWNLOAD_TRANSFER) job->last_progress_update = now;
+                if (PostMessageW(g_main, WM_APP_DOWNLOAD_UPDATE, 0, (LPARAM)update)) update = NULL;
+            }
+        }
+        free(update);
+        free(wide);
+        return;
+    }
 
     int percent = parse_progress_percent(wide);
     BOOL error = wcsstr(wide, L"ERROR:") || wcsstr(wide, L"Error:") ||
@@ -658,9 +841,9 @@ static void start_download(void) {
     swprintf(command, command_cap,
              L"\"%ls\" --newline --no-color --encoding utf-8 --windows-filenames "
              L"--ignore-errors --embed-metadata --write-info-json --no-overwrites "
-             L"%ls %ls %ls %ls -P \"%ls\" "
+             L"%ls %ls %ls %ls %ls -P \"%ls\" "
              L"-o \"%%(title)s [%%(id)s].%%(ext)s\" \"%ls\"",
-             g_ytdlp_path, playlist_arg, js_arg, ffmpeg_arg, fmt, g_library_root, url);
+             g_ytdlp_path, playlist_arg, js_arg, ffmpeg_arg, fmt, download_progress_args(), g_library_root, url);
 
     DownloadJob *job = (DownloadJob *)calloc(1, sizeof(DownloadJob));
     if (!job) {
@@ -682,7 +865,8 @@ static void start_download(void) {
         wcsncat(job->format, L" playlist",
                 ARRAY_LEN(job->format) - wcslen(job->format) - 1);
     wcscpy(job->status, L"Starting download...");
-    job->percent = 0;
+    job->percent = -1;
+    job->eta_seconds = -1;
 
     InterlockedIncrement(&g_downloading);
     g_download_percent = 0;
