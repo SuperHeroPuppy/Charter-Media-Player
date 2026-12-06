@@ -6,7 +6,7 @@ source and build scripts live in the branches below.
 
 | Platform | Documentation | Source | Current state |
 | --- | --- | --- | --- |
-| Windows | [Windows guide](docs/WINDOWS.md) · [Architecture](docs/WINDOWS_ARCHITECTURE.md) | [windows branch](https://github.com/SuperHeroPuppy/Charter-Media-Player/tree/windows) | R 1.1.0 Call To ORDER, source build 1034-PRIVACY |
+| Windows | [Windows guide](docs/WINDOWS.md) · [Architecture](docs/WINDOWS_ARCHITECTURE.md) | [windows branch](https://github.com/SuperHeroPuppy/Charter-Media-Player/tree/windows) | R 1.1.0 Call To ORDER, source build 1035-PLAY |
 | Android | [Android guide](docs/ANDROID.md) | [android branch](https://github.com/SuperHeroPuppy/Charter-Media-Player/tree/android) | 0.1.4 debug build with playlists, compact controls, and library sync |
 | iOS | [iOS guide](docs/IOS.md) | [ios branch](https://github.com/SuperHeroPuppy/Charter-Media-Player/tree/ios) | SwiftUI local player starter; no iOS release yet |
 | Linux | [Linux guide](docs/LINUX.md) | [linux branch](https://github.com/SuperHeroPuppy/Charter-Media-Player/tree/linux) | 1.1.0 preview 3 with desktop library, downloads, playlists, and themes |

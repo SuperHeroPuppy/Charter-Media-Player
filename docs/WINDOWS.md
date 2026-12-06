@@ -6,12 +6,12 @@ for the source and build commands in this guide.
 A lightweight native Windows audio/video downloader, media library, playlist manager,
 and dedicated player written in C for Windows 10 and 11.
 
-Current source build: **R 1.1.0 Call To ORDER (build 1034-PRIVACY)**
+Current source build: **R 1.1.0 Call To ORDER (build 1035-PLAY)**
 
 Build identifiers use `sequence-feature`: the numeric sequence increases for new
-builds, while the short suffix records their focus. This revision keeps sequence
-1034 and uses `PRIVACY` for the Discord blacklist privacy controls. This source
-checkpoint does not create a new full release.
+builds, while the short suffix records their focus. `1035-PLAY` updates playback,
+library interactions, and Discord synchronization. This source checkpoint does
+not create a new full release.
 
 Charter's Win32 layout, redraw, and buffered-paint helpers live in the separate
 [`Charter-GAPI`](https://github.com/SuperHeroPuppy/Charter-GAPI) project. This repository includes a snapshot under
@@ -67,6 +67,8 @@ persistent player across the bottom of the window.
   and delete.
 - Ctrl-click selects multiple rows. Actions such as star, like, add to playlist,
   and delete apply to the full selection.
+- Right-click a selected row and choose **Add to playlist** to add the entire
+  selection. Adding to **Liked** also updates the hearts and saved Like state.
 - Drag rows to save a custom Library or playlist order without losing the current
   scroll position or moved-row selection.
 - Double-clicking audio starts playback inside Charter; video opens a dedicated
@@ -79,6 +81,11 @@ persistent player across the bottom of the window.
   pinned above unstarred media. Likes fill the heart action and populate the
   built-in Liked playlist in the sidebar.
 - Previous, play/pause, next, seek, and volume stay in the bottom player.
+- With nothing selected or playing, Play stays enabled in gray when the list has
+  media. It starts a random eligible item from the current library or playlist.
+  Shuffle and Smart Shuffle use their normal queue and creator rules; with shuffle
+  off, subsequent Next presses follow the saved order. Automatic choices respect
+  the current library or playlist blacklist.
 - Loop and the three-state Off/Shuffle/Smart Shuffle control stay beside the main
   transport controls. Smart Shuffle favors different creators and holds the
   previous creator out of automatic selection for five songs whenever the current
@@ -103,6 +110,9 @@ persistent player across the bottom of the window.
 - Optional Discord Rich Presence can share the current title, artist, media type,
   play/pause state, and playback timeline. Settings can use Charter's provided
   Application ID or a custom Discord Application ID.
+- Rapid skips are coalesced into the latest Discord activity. Charter waits for
+  Discord's confirmation, retries rejected updates, and ignores replies and
+  decoder-completion events belonging to older tracks.
 - Optional **Windows background listening** changes the close button
   into a hide-to-background action without interrupting playback. While hidden,
   Charter appears in the Windows notification area; left-click restores it and
