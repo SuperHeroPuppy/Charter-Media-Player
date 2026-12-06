@@ -235,8 +235,10 @@ Playback features include:
 - Double-click to play.
 - Previous and next.
 - Stable shuffled queues: pressing Previous or Next walks actual playback history
-  instead of reshuffling on every click. Changing shuffle mode resets both the
-  upcoming queue and that mode's history.
+  instead of reshuffling on every click. Previous also works immediately after
+  the first song of a session: it steps backward through the shuffled queue, or
+  the library/playlist order with Shuffle off. Next can return to the starting
+  song. Changing shuffle mode resets both the upcoming queue and that mode's history.
 - Smart Shuffle prioritizes different creators and avoids creators heard within the
   previous five songs whenever the available selection permits it.
 - Persistent blacklist actions exclude media from automatic playback while leaving
