@@ -87,6 +87,102 @@ static void check_idle_start(void) {
     puts("Passed: idle Play enable/color, random starts in all shuffle modes, creator cooldown, playlist scope/blacklist, single-item and empty libraries.");
 }
 
+static void fixture_playing(size_t index) {
+    g_current_track_index = index;
+    wcscpy(g_playing_path, g_tracks[index].path);
+    g_is_playing = TRUE;
+    g_is_paused = FALSE;
+}
+
+static void check_previous_start(void) {
+    size_t subset[] = {0, 1, 2, 3, 4, 5};
+    rows(subset, ARRAY_LEN(subset));
+    g_page = PAGE_PLAYLIST;
+    g_active_playlist = 1;
+    for (int mode = SHUFFLE_OFF; mode <= SHUFFLE_SMART; ++mode) {
+        reset_playback_queue(TRUE);
+        g_shuffle_mode = (enum ShuffleMode)mode;
+        fixture_playing(0);
+        assert(append_playback_history(g_tracks[0].path));
+        assert(enqueue_manual_track(g_tracks[9].path, TRUE));
+        /* Start at history position zero, with no shuffle queue built yet. */
+        size_t previous = previous_automatic_track();
+        assert(previous > 0 && previous < ARRAY_LEN(subset));
+        if (mode == SHUFFLE_OFF) assert(previous == 5); /* Wrap before row zero. */
+        fixture_playing(previous);
+        assert(record_playback_history(g_tracks[previous].path, TRUE));
+        assert(g_playback_history_cursor == 0 && g_playback_history_count == 2);
+        assert(track_index_for_path(g_playback_history[1]) == 0);
+        assert(g_manual_queue_count == 1);
+        assert(track_index_for_path(g_manual_queue[0]) == 9);
+
+        /* A second backward step preserves both forward destinations and
+           removes only the tail of an already-built shuffle queue. */
+        size_t pending_count = g_playback_queue_count;
+        size_t tail = pending_count
+            ? track_index_for_path(g_playback_queue[pending_count - 1]) : 4;
+        size_t head = pending_count
+            ? track_index_for_path(g_playback_queue[g_playback_queue_position]) : 0;
+        size_t older = previous_automatic_track();
+        assert(older == tail && older != previous && older != 0);
+        fixture_playing(older);
+        assert(record_playback_history(g_tracks[older].path, TRUE));
+        assert(g_playback_history_cursor == 0 && g_playback_history_count == 3);
+        assert(track_index_for_path(g_playback_history[1]) == previous);
+        assert(track_index_for_path(g_playback_history[2]) == 0);
+        if (mode != SHUFFLE_OFF) {
+            assert(g_playback_queue_count == pending_count - 1);
+            assert(g_playback_queue_position == 0);
+            assert(track_index_for_path(g_playback_queue[0]) == head);
+        }
+        /* Extending past the allocation boundary must retain the start and
+           every forward entry; choosing a new song still branches normally. */
+        for (int i = 0; i < 40; ++i)
+            assert(record_playback_history(g_tracks[older].path, TRUE));
+        assert(g_playback_history_count == 43 && g_playback_history_cursor == 0);
+        assert(track_index_for_path(g_playback_history[42]) == 0);
+        g_playback_history_cursor = 41;
+        assert(append_playback_history(g_tracks[7].path));
+        assert(g_playback_history_count == 43 && g_playback_history_cursor == 42);
+        assert(track_index_for_path(g_playback_history[42]) == 7);
+    }
+
+    for (int mode = SHUFFLE_STANDARD; mode <= SHUFFLE_SMART; ++mode) {
+        reset_playback_queue(TRUE);
+        g_shuffle_mode = (enum ShuffleMode)mode;
+        fixture_playing(0);
+        assert(append_playback_history(g_tracks[0].path));
+        assert(build_shuffle_queue());
+        size_t tail = track_index_for_path(g_playback_queue[g_playback_queue_count - 1]);
+        assert(set_playlist_path_blacklisted(&g_playlists[1], g_tracks[tail].path, TRUE));
+        size_t excluded = track_index_for_path(g_playback_queue[g_playback_queue_count - 2]);
+        remove_from_current_queue(g_tracks[excluded].path);
+        size_t previous = previous_queued_track();
+        assert(previous > 0 && previous < ARRAY_LEN(subset));
+        assert(previous != tail && previous != excluded);
+        assert(set_playlist_path_blacklisted(&g_playlists[1], g_tracks[tail].path, FALSE));
+
+        reset_playback_queue(TRUE);
+        size_t single[] = {0};
+        rows(single, 1);
+        fixture_playing(0);
+        assert(append_playback_history(g_tracks[0].path));
+        assert(previous_queued_track() == (size_t)-1);
+        play_previous_track(); /* No eligible predecessor: no audio is opened. */
+        assert(g_playback_history_count == 1 && g_playback_history_cursor == 0);
+        rows(NULL, 0);
+        assert(previous_queued_track() == (size_t)-1);
+        rows(subset, ARRAY_LEN(subset));
+    }
+    reset_playback_queue(TRUE);
+    g_is_playing = FALSE;
+    g_playing_path[0] = L'\0';
+    g_current_track_index = (size_t)-1;
+    g_page = PAGE_LIBRARY;
+    g_active_playlist = -1;
+    puts("Passed: Previous before session history, repeated backward extension, stable shuffle order/forward history, sequential wrap, playlist scope/blacklist, Queue next isolation, capacity growth and empty/single-item queues.");
+}
+
 static void check_drag_rendering(void) {
     size_t indices[] = {0, 1, 2, 3, 4, 5};
     rows(indices, ARRAY_LEN(indices));
@@ -243,6 +339,7 @@ int wmain(int argc, wchar_t **argv) {
     g_playlists[0].is_builtin = TRUE;
     srand(12345);
     check_idle_start();
+    check_previous_start();
     check_drag_rendering();
     check_playlist_addition();
     DestroyWindow(parent);

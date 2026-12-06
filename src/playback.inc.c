@@ -1528,8 +1528,29 @@ static void reset_playback_queue(BOOL clear_history) {
     }
 }
 
-static BOOL append_playback_history(const wchar_t *path) {
+static BOOL record_playback_history(const wchar_t *path, BOOL prepend) {
     if (!path || !path[0]) return FALSE;
+    wchar_t *copy = dup_wstr(path);
+    if (!copy) return FALSE;
+    if (g_playback_history_count == g_playback_history_capacity) {
+        size_t next_capacity = g_playback_history_capacity
+            ? g_playback_history_capacity * 2 : 32;
+        wchar_t **next = (wchar_t **)realloc(
+            g_playback_history, next_capacity * sizeof(wchar_t *));
+        if (!next) { free(copy); return FALSE; }
+        g_playback_history = next;
+        g_playback_history_capacity = next_capacity;
+    }
+    if (prepend) {
+        /* Extending the beginning keeps the starting song and its forward
+           history available to Next, rather than creating a new branch. */
+        memmove(g_playback_history + 1, g_playback_history,
+                g_playback_history_count * sizeof(*g_playback_history));
+        g_playback_history[0] = copy;
+        ++g_playback_history_count;
+        g_playback_history_cursor = 0;
+        return TRUE;
+    }
     if (g_playback_history_cursor != (size_t)-1 &&
         g_playback_history_cursor + 1 < g_playback_history_count) {
         for (size_t i = g_playback_history_cursor + 1;
@@ -1537,20 +1558,13 @@ static BOOL append_playback_history(const wchar_t *path) {
             free(g_playback_history[i]);
         g_playback_history_count = g_playback_history_cursor + 1;
     }
-    if (g_playback_history_count == g_playback_history_capacity) {
-        size_t next_capacity = g_playback_history_capacity
-            ? g_playback_history_capacity * 2 : 32;
-        wchar_t **next = (wchar_t **)realloc(
-            g_playback_history, next_capacity * sizeof(wchar_t *));
-        if (!next) return FALSE;
-        g_playback_history = next;
-        g_playback_history_capacity = next_capacity;
-    }
-    wchar_t *copy = dup_wstr(path);
-    if (!copy) return FALSE;
     g_playback_history[g_playback_history_count++] = copy;
     g_playback_history_cursor = g_playback_history_count - 1;
     return TRUE;
+}
+
+static BOOL append_playback_history(const wchar_t *path) {
+    return record_playback_history(path, FALSE);
 }
 
 static BOOL play_track_and_record(size_t index) {
@@ -1704,6 +1718,27 @@ static size_t next_queued_track(void) {
     }
 }
 
+static size_t previous_queued_track(void) {
+    BOOL rebuilt = FALSE;
+    for (;;) {
+        /* The unplayed queue is circular around the first selection. Take its
+           tail for Previous without consuming Queue next or reshuffling it. */
+        while (g_playback_queue_count > g_playback_queue_position) {
+            wchar_t *path = g_playback_queue[--g_playback_queue_count];
+            size_t index = track_index_for_path(path);
+            BOOL eligible = index != (size_t)-1 &&
+                index != g_current_track_index &&
+                !current_context_path_is_blacklisted(path) &&
+                !auto_queue_path_excluded(path) &&
+                !path_in_array(g_manual_queue, g_manual_queue_count, path, 0);
+            free(path);
+            if (eligible) return index;
+        }
+        if (rebuilt || !build_shuffle_queue()) return (size_t)-1;
+        rebuilt = TRUE;
+    }
+}
+
 static size_t adjacent_eligible_track(int direction) {
     int count = ListView_GetItemCount(g_list);
     if (count <= 0) return (size_t)-1;
@@ -1719,6 +1754,11 @@ static size_t adjacent_eligible_track(int direction) {
             return index;
     }
     return (size_t)-1;
+}
+
+static size_t previous_automatic_track(void) {
+    return g_shuffle_mode == SHUFFLE_OFF
+        ? adjacent_eligible_track(-1) : previous_queued_track();
 }
 
 static size_t initial_automatic_track(void) {
@@ -1826,12 +1866,15 @@ static void play_previous_track(void) {
             if (play_history_position(cursor)) return;
         }
     }
-    if (g_shuffle_mode != SHUFFLE_OFF) {
-        set_status(L"There is no earlier shuffled track in playback history.");
+    size_t index = previous_automatic_track();
+    if (index == (size_t)-1) {
+        set_status(L"No eligible previous media is available.");
         return;
     }
-    size_t index = adjacent_eligible_track(-1);
-    if (index != (size_t)-1) play_track_and_record(index);
+    if (play_track_index_at(index, 0, FALSE)) {
+        record_playback_history(g_tracks[index].path, TRUE);
+        populate_queue_view();
+    }
 }
 
 static void restart_on_selected_output(void) {
