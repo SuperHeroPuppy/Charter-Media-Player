@@ -332,16 +332,21 @@ Open Downloads from the sidebar.
 - MP4 downloads can be capped at 360p, 480p, 720p, 1080p, 1440p, or 2160p,
   or left at Best available.
 - Downloads are placed directly into the Charter library.
-- Up to 32 downloads can run concurrently. Adding another link while work is in
-  progress queues another independent job, so whichever finishes fastest appears
-  in the Library first.
+- Explicit playlists expand into separate song jobs. Four workers download and
+  process media concurrently; additional songs wait in a queue that grows beyond
+  32 entries. Completed or failed jobs release a slot for the next song. Each
+  playlist retains the format selected when it was added, and repeated entries
+  download only once. A watch link with a playlist parameter still queues only
+  that one song.
 - Each active download has its own song title, percentage, progress bar,
   transferred/total size, speed, and estimated time remaining. Playlist downloads
-  show the current song and its position; progress resets for the next song.
+  have a separate row for every song, with its position in the original playlist.
+  The queue heading distinguishes running jobs from waiting songs.
   Preparing, downloading, processing, and saved states are shown separately.
   Unknown totals or estimates stay unspecified until available. The URL field
   clears after each job is accepted so another link can be pasted immediately.
-- The library refreshes after a successful download.
+- Successful downloads trigger a short, batched library refresh so several
+  completions together do not repeatedly rescan the library.
 - yt-dlp source metadata is retained in .info.json sidecars.
 - Metadata and thumbnails are embedded when supported by the chosen format.
 - Download work runs outside the UI thread.

@@ -18,6 +18,7 @@ ABI made only of global window handles and callback helpers.
 | `src/themes.inc.c` | Theme palettes, JSON import/export, folder watching, persistence, and builder state |
 | `src/windows_integration.inc.c` | Per-user Open With and Default Apps registration |
 | `src/downloads.inc.c` | yt-dlp/FFmpeg preparation, download workers, formats, and resolutions |
+| `src/download_queue.inc.c` | Playlist expansion, growable download queue, shared format snapshots, worker limits, and process cleanup |
 | `src/matching.inc.c` | Spotify title lookup and YouTube candidate search for the results pane |
 | `src/library.inc.c` | Library scans, playlists, liked/starred state, and deletion |
 | `src/video.inc.c` | MFPlay callbacks and the dedicated video window |
