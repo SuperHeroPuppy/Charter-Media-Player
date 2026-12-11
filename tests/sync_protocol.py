@@ -11,7 +11,7 @@ import time
 import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
-BUILD = ROOT / "build"
+BUILD = ROOT / ".build-stage"
 HOST = BUILD / "sync-protocol-test.exe"
 MAGIC = b"CHARTER_SYNC_1\n"
 

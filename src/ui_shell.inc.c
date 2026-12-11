@@ -283,6 +283,7 @@ static void update_page_visibility(void) {
     cgapi_set_visible(g_discord_privacy, settings_overview ? SW_SHOW : SW_HIDE);
     cgapi_set_visible(g_migrate_storage, settings_overview ? SW_SHOW : SW_HIDE);
     cgapi_set_visible(g_library_sync_button, settings_overview ? SW_SHOW : SW_HIDE);
+    cgapi_set_visible(g_streamer_source_button, settings_overview ? SW_SHOW : SW_HIDE);
     cgapi_set_visible(g_default_apps, settings_overview ? SW_SHOW : SW_HIDE);
     cgapi_set_visible(g_background_listening, settings_overview ? SW_SHOW : SW_HIDE);
     cgapi_set_visible(g_compact_minimize, settings_overview ? SW_SHOW : SW_HIDE);
@@ -467,6 +468,7 @@ static void create_ui(HWND hwnd) {
         g_discord_hide_blacklisted ? L"Privacy: On" : L"Privacy: Off");
     g_migrate_storage = make_button(hwnd, ID_MIGRATE_STORAGE, L"Migrate & restart");
     g_library_sync_button = make_button(hwnd, ID_LIBRARY_SYNC, L"Library synchronize");
+    g_streamer_source_button = make_button(hwnd, ID_STREAMER_SOURCE, L"Streamer Source");
     g_default_apps = make_button(hwnd, ID_DEFAULT_APPS, L"Choose defaults");
     g_background_listening = make_button(
         hwnd, ID_BACKGROUND_LISTENING, L"Background: Off");
@@ -644,6 +646,8 @@ static void layout_ui(HWND hwnd) {
     int right_card = content_left + settings_col_w + settings_gap;
     int inner = S(16);
     cgapi_layout_move(&layout, g_discord_privacy, left_card + settings_col_w - S(140), S(327), S(124), S(30));
+    cgapi_layout_move(&layout, g_streamer_source_button, content_right - S(156),
+                      S(31), S(156), S(36));
     cgapi_layout_move(&layout, g_theme_select, left_card + inner, S(170),
                settings_col_w - inner * 2, S(220));
     cgapi_layout_move(&layout, g_theme_import, left_card + inner, S(216), S(100), S(34));
@@ -720,6 +724,17 @@ static void format_time_100ns(LONGLONG value, wchar_t *out, size_t count) {
     long long minutes = seconds / 60;
     seconds %= 60;
     swprintf(out, count, L"%lld:%02lld", minutes, seconds);
+}
+
+static void format_media_size_and_length(const Track *track, wchar_t *out, size_t count) {
+    wchar_t size[64], length[32];
+    human_size(track->size_bytes, size, ARRAY_LEN(size));
+    if (track->duration_100ns > 0) {
+        format_time_100ns(track->duration_100ns, length, ARRAY_LEN(length));
+        swprintf(out, count, L"%ls  \x00b7  %ls", size, length);
+    } else {
+        swprintf(out, count, L"%ls", size);
+    }
 }
 
 typedef struct DownloadPanels {
@@ -922,6 +937,27 @@ static void paint_theme_builder(HDC dc, int content_left, int content_right,
     RestoreDC(dc, saved);
 }
 
+static void paint_compact_track(HDC dc, RECT client, const wchar_t *idle_detail,
+                                BOOL show_track) {
+    BOOL active = show_track && g_playing_path[0] && (g_is_playing || g_is_paused);
+    RECT cover = { S(14), S(14), S(86), min(client.bottom - S(14), S(86)) };
+    fill_round_rect(dc, cover, S(9), C_SURFACE);
+    RECT artwork = cover;
+    InflateRect(&artwork, -S(6), -S(6));
+    BOOL art_drawn = active && draw_cached_artwork_fit(dc, g_playing_path, artwork);
+    if (!art_drawn && g_icon_musical)
+        draw_themed_ui_icon(dc, g_icon_musical, cover.left + S(8), cover.top + S(8),
+                            S(56), S(56), C_TEXT_DIM);
+    if (active) draw_media_type_badge(dc, cover, g_playing_is_video);
+    RECT title = { S(104), S(18), client.right - S(18), S(50) };
+    RECT artist = { S(104), S(50), client.right - S(18), S(76) };
+    UINT flags = DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX;
+    draw_text_line(dc, active ? g_playing_title : L"Nothing playing",
+                   title, g_font_section, C_TEXT, flags);
+    draw_text_line(dc, active ? g_playing_artist : idle_detail,
+                   artist, g_font_body, C_TEXT_DIM, flags);
+}
+
 static void paint_main(HWND hwnd, HDC dc) {
     RECT rc;
     GetClientRect(hwnd, &rc);
@@ -965,36 +1001,7 @@ static void paint_main(HWND hwnd, HDC dc) {
     }
 
     if (g_compact_mode) {
-        RECT cover = { S(14), S(14), S(86), min(h - S(14), S(86)) };
-        fill_round_rect(dc, cover, S(9), C_SURFACE);
-        Track *compact_track = g_current_track_index < g_track_count ? &g_tracks[g_current_track_index] : NULL;
-        RECT compact_art = { cover.left + S(6), cover.top + S(6),
-                             cover.right - S(6), cover.bottom - S(6) };
-        BOOL compact_art_drawn = compact_track &&
-                                 draw_cached_artwork_fit(dc, compact_track->path, compact_art);
-        if (!compact_art_drawn && compact_track && g_track_images && compact_track->image_index >= 0) {
-            HICON icon = ImageList_GetIcon(g_track_images, compact_track->image_index, ILD_NORMAL);
-            if (icon) {
-                DrawIconEx(dc, cover.left + S(6), cover.top + S(6), icon,
-                           S(60), S(60), 0, NULL, DI_NORMAL);
-                compact_art_drawn = TRUE;
-                DestroyIcon(icon);
-            }
-        }
-        if (!compact_art_drawn && g_icon_musical) {
-            draw_themed_ui_icon(dc, g_icon_musical,
-                                cover.left + S(8), cover.top + S(8),
-                                S(56), S(56), C_TEXT_DIM);
-        }
-        RECT mini_title = { S(104), S(18), w - S(18), S(50) };
-        if (g_playing_path[0]) draw_media_type_badge(dc, cover, g_playing_is_video);
-        draw_text_line(dc, g_playing_path[0] ? g_playing_title : L"Nothing playing",
-                       mini_title, g_font_section, C_TEXT,
-                       DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-        RECT mini_artist = { S(104), S(50), w - S(18), S(76) };
-        draw_text_line(dc, g_playing_path[0] ? g_playing_artist : L"Charter is in background mode",
-                       mini_artist, g_font_body, C_TEXT_DIM,
-                       DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        paint_compact_track(dc, rc, L"Charter is in background mode", TRUE);
         return;
     }
 
@@ -1367,18 +1374,18 @@ static LRESULT list_custom_draw(NMLVCUSTOMDRAW *cd) {
         title_line.bottom = title_line.top + S(24);
         draw_text_line(dc, track->title, title_line, g_font_body_semibold, C_TEXT,
                        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-        wchar_t size_text[64];
+        wchar_t size_text[104];
         if (queue && (size_t)row < g_queue_view_entry_count)
             wcscpy(size_text, g_queue_view_entries[row].manual
                                 ? (row == 0 ? L"Next in queue" : L"Added to queue")
                                 : L"Automatic playback");
-        else human_size(track->size_bytes, size_text, ARRAY_LEN(size_text));
+        else format_media_size_and_length(track, size_text, ARRAY_LEN(size_text));
         RECT size_line = title_rc;
         size_line.left += S(10);
         size_line.top += S(31);
         size_line.bottom -= S(5);
         draw_text_line(dc, size_text, size_line, g_font_small, C_TEXT_FAINT,
-                       DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                       DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
         artist_rc.left += S(10);
         artist_rc.right -= S(8);
@@ -1610,6 +1617,8 @@ static void apply_windows_11_window_style(HWND hwnd) {
     DwmSetWindowAttribute(hwnd, 33, &corner_preference, sizeof(corner_preference));
 }
 
+#include "streamer_source.inc.c"
+
 /* Win32 popup menus do not inherit a window's DWM title-bar setting. Ask the
    Windows theme service to use its native dark menu renderer for this dark app. */
 static void enable_dark_app_mode(void) {
@@ -1759,34 +1768,29 @@ static void enter_micro_player_mode(void) {
 
 static void enter_compact_mode(BOOL resize_for_capture) {
     if (!g_compact_background_enabled || g_compact_mode || !g_main) return;
-    if (IsIconic(g_main)) {
-        WINDOWPLACEMENT placement;
-        ZeroMemory(&placement, sizeof(placement));
-        placement.length = sizeof(placement);
-        if (GetWindowPlacement(g_main, &placement))
-            g_restore_window_rect = placement.rcNormalPosition;
-    } else {
-        GetWindowRect(g_main, &g_restore_window_rect);
+    g_restore_window_placement.length = 0;
+    RECT original;
+    if (resize_for_capture && !IsIconic(g_main)) {
+        g_restore_window_placement.length = sizeof(g_restore_window_placement);
+        if (!GetWindowPlacement(g_main, &g_restore_window_placement) ||
+            !GetWindowRect(g_main, &original))
+            g_restore_window_placement.length = 0;
     }
     g_compact_mode = TRUE;
-    g_compact_pinned_active = resize_for_capture && g_pinned_background_enabled;
+    g_compact_pinned_active = g_restore_window_placement.length && g_pinned_background_enabled;
     EnumChildWindows(g_main, set_child_visibility, FALSE);
-    if (resize_for_capture && !IsIconic(g_main)) {
+    if (g_restore_window_placement.length) {
         int width = S(560), height = S(132);
-        int x = g_restore_window_rect.left;
-        int y = g_restore_window_rect.top;
+        int x = original.left;
+        int y = original.top;
         HWND insert_after = NULL;
-        UINT flags = SWP_NOACTIVATE;
+        UINT flags = SWP_NOACTIVATE | SWP_FRAMECHANGED;
         if (g_compact_pinned_active) {
-            HMONITOR monitor = MonitorFromRect(&g_restore_window_rect,
-                                               MONITOR_DEFAULTTONEAREST);
-            MONITORINFO info;
-            ZeroMemory(&info, sizeof(info));
-            info.cbSize = sizeof(info);
+            HMONITOR monitor = MonitorFromWindow(g_main, MONITOR_DEFAULTTONEAREST);
+            MONITORINFO info = { .cbSize = sizeof(info) };
             if (GetMonitorInfoW(monitor, &info)) {
-                x = info.rcMonitor.left +
-                    (info.rcMonitor.right - info.rcMonitor.left - width) / 2;
-                y = info.rcMonitor.top + S(8);
+                x = info.rcWork.left + (info.rcWork.right - info.rcWork.left - width) / 2;
+                y = info.rcWork.top + S(8);
             }
             insert_after = HWND_TOPMOST;
             flags |= SWP_SHOWWINDOW;
@@ -1795,11 +1799,14 @@ static void enter_compact_mode(BOOL resize_for_capture) {
             flags |= SWP_NOZORDER;
         }
         g_compact_resize_in_progress = TRUE;
+        /* A compact rectangle needs the restored non-client frame. Resizing
+           while maximized would retain the maximized caption and border insets. */
+        if (IsZoomed(g_main)) ShowWindow(g_main, SW_RESTORE);
         SetWindowPos(g_main, insert_after, x, y, width, height, flags);
         g_compact_resize_in_progress = FALSE;
     }
     RedrawWindow(g_main, NULL, NULL,
-                 RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW | RDW_ALLCHILDREN);
+                 RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_UPDATENOW | RDW_ALLCHILDREN);
     /* Commit the compact frame before Windows hides the minimized window. This
        leaves capture software with a useful last frame instead of the full UI. */
     DwmFlush();
@@ -1811,15 +1818,18 @@ static void leave_compact_mode(void) {
     g_compact_mode = FALSE;
     g_compact_pinned_active = FALSE;
     SetWindowTextW(g_main, APP_TITLE);
-    SetWindowPos(g_main, was_pinned ? HWND_NOTOPMOST : NULL,
-                 g_restore_window_rect.left, g_restore_window_rect.top,
-                 g_restore_window_rect.right - g_restore_window_rect.left,
-                 g_restore_window_rect.bottom - g_restore_window_rect.top,
-                 (was_pinned ? 0 : SWP_NOZORDER) | SWP_NOACTIVATE);
+    if (was_pinned)
+        SetWindowPos(g_main, HWND_NOTOPMOST, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    if (g_restore_window_placement.length) {
+        SetWindowPlacement(g_main, &g_restore_window_placement);
+        g_restore_window_placement.length = 0;
+    }
     EnumChildWindows(g_main, set_child_visibility, TRUE);
     if (g_install_tools) ShowWindow(g_install_tools, SW_HIDE);
     update_page_visibility();
     layout_ui(g_main);
+    RedrawWindow(g_main, NULL, NULL, RDW_INVALIDATE | RDW_FRAME);
 }
 
 static void select_only_list_row(int row) {
@@ -1987,6 +1997,9 @@ static void show_background_tray_menu(void) {
     AppendMenuW(menu, playback_flags, ID_TRAY_NEXT, L"Next track");
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(menu, MF_STRING, ID_TRAY_SETTINGS, L"Settings");
+    HMENU streamer = create_streamer_menu();
+    if (streamer && !AppendMenuW(menu, MF_POPUP, (UINT_PTR)streamer, L"Streamer Source"))
+        DestroyMenu(streamer);
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(menu, MF_STRING, ID_TRAY_EXIT, L"Exit");
     SetMenuDefaultItem(menu, ID_TRAY_RESTORE, FALSE);
@@ -2012,6 +2025,8 @@ static void show_background_tray_menu(void) {
     } else if (choice == ID_TRAY_EXIT) {
         g_force_exit_requested = TRUE;
         SendMessageW(g_main, WM_CLOSE, 0, 0);
+    } else {
+        handle_streamer_menu(choice);
     }
 }
 
@@ -2021,6 +2036,19 @@ static void handle_background_tray_message(LPARAM event) {
     } else if (event == WM_RBUTTONUP || event == WM_CONTEXTMENU) {
         show_background_tray_menu();
     }
+}
+
+static void remember_playing_duration(void) {
+    if (!g_playing_path[0] || g_current_track_index >= g_track_count) return;
+    Track *track = &g_tracks[g_current_track_index];
+    if (track->duration_100ns || _wcsicmp(track->path, g_playing_path) != 0) return;
+    LONGLONG duration = player_duration_100ns();
+    if (duration <= 0) return;
+    track->duration_100ns = duration;
+    MediaDetailsCacheEntry *cached = find_media_details_cache(track->path);
+    if (media_details_cache_is_current(cached, track->size_bytes, track->last_write_time))
+        cached->duration_100ns = duration;
+    InvalidateRect(g_list, NULL, FALSE);
 }
 
 static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -2070,6 +2098,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             g_taskbar_created_message = RegisterWindowMessageW(L"TaskbarCreated");
             create_ui(hwnd);
             if (initialize_library_path()) {
+                streamer_source_changed();
+                if (camera_registered()) start_camera_output();
                 if (g_micro_media_path[0])
                     set_status(L"Opening external media in the micro player...");
                 else
@@ -2472,6 +2502,16 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                 request_storage_migration();
             } else if (id == ID_LIBRARY_SYNC && code == BN_CLICKED) {
                 sync_show_dialog();
+            } else if (id == ID_STREAMER_SOURCE && code == BN_CLICKED) {
+                HMENU menu = create_streamer_menu();
+                if (menu) {
+                    RECT button;
+                    GetWindowRect(g_streamer_source_button, &button);
+                    UINT choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTALIGN,
+                                                 button.right, button.bottom, 0, hwnd, NULL);
+                    DestroyMenu(menu);
+                    handle_streamer_menu(choice);
+                }
             } else if (id == ID_DEFAULT_APPS && code == BN_CLICKED) {
                 if (register_media_file_handlers()) {
                     set_status(L"Charter is registered for supported media. Choose its defaults in Windows Settings.");
@@ -2671,6 +2711,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             }
             if (wParam == 1) {
                 theme_check_for_changes();
+                streamer_tick();
+                remember_playing_duration();
                 if (g_background_hidden && !g_background_tray_visible)
                     show_background_tray_icon();
                 if (g_player_preferences_dirty &&
@@ -2738,6 +2780,10 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
 
                 if (track_index < g_track_count) {
                     Track *track = &g_tracks[track_index];
+                    if (result->duration_100ns > 0)
+                        track->duration_100ns = result->duration_100ns;
+                    else
+                        result->duration_100ns = track->duration_100ns;
                     wchar_t title_buf[MAX_PATH * 2];
                     title_from_filename(base_name(track->path), title_buf,
                                         ARRAY_LEN(title_buf));
@@ -3110,6 +3156,10 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             return 0;
 
         case WM_DESTROY:
+            if (g_streamer_source) DestroyWindow(g_streamer_source);
+            stop_camera_output();
+            if (g_streamer_image_path[0] && (g_streamer_enabled || g_streamer_image_dirty))
+                write_streamer_image(FALSE);
             sync_stop_for_exit();
             stop_priority_media_keys();
             remove_background_tray_icon();

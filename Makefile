@@ -1,8 +1,10 @@
 CC ?= gcc
 WINDRES ?= windres
 
-TARGET := build/CharterMediaPlayer.exe
-RESOURCE_OBJECT := build/CharterMediaPlayer_resources.o
+STAGE := .build-stage
+TARGET := $(STAGE)/CharterMediaPlayer.exe
+CAMERA := $(STAGE)/CharterStreamerCamera.dll
+RESOURCE_OBJECT := $(STAGE)/CharterMediaPlayer_resources.o
 SOURCE := src/main.c
 GAPI_SOURCE := components/CharterGAPI/src/charter_gapi.c
 GAPI_CORE_SOURCE := components/CharterGAPI/src/charter_gapi_core.c
@@ -16,18 +18,24 @@ LDLIBS := -lgdi32 -lcomctl32 -lshell32 -lole32 -loleaut32 -luuid -lwinmm \
 	-ldwmapi -luxtheme -lurlmon -lmfplat -lmfreadwrite -lmfplay \
 	-lmfuuid -lpropsys -lmsimg32 -ladvapi32 -lcomdlg32 -lws2_32 -liphlpapi -lbcrypt
 
-.PHONY: all clean
+.PHONY: all program clean
 
-all: $(TARGET)
+all: program
+	powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-installer.ps1 -SkipBuild
 
-build:
-	mkdir -p build
+program: $(TARGET) $(CAMERA)
 
-$(RESOURCE_OBJECT): $(RESOURCE_SCRIPT) resources/resource.h resources/CharterMediaPlayer.manifest $(ICON_RESOURCES) | build
+$(STAGE):
+	mkdir -p $(STAGE)
+
+$(RESOURCE_OBJECT): $(RESOURCE_SCRIPT) resources/resource.h resources/CharterMediaPlayer.manifest $(ICON_RESOURCES) | $(STAGE)
 	$(WINDRES) $(RESOURCE_SCRIPT) -I resources -O coff -o $@
 
-$(TARGET): $(SOURCE) $(GAPI_SOURCE) $(GAPI_CORE_SOURCE) $(GAPI_HEADER) $(wildcard src/*.inc.c) src/charter_internal.h $(RESOURCE_OBJECT) | build
+$(TARGET): $(SOURCE) $(GAPI_SOURCE) $(GAPI_CORE_SOURCE) $(GAPI_HEADER) $(wildcard src/*.inc.c) src/charter_internal.h src/camera_frames.h $(RESOURCE_OBJECT) | $(STAGE)
 	$(CC) $(SOURCE) $(GAPI_SOURCE) $(GAPI_CORE_SOURCE) $(RESOURCE_OBJECT) $(CFLAGS) $(LDFLAGS) $(LDLIBS) -o $@
 
+$(CAMERA): src/camera_filter.cpp src/camera_frames.h | $(STAGE)
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Wpedantic -shared -static $< -lstrmiids -lole32 -loleaut32 -luuid -ladvapi32 -o $@
+
 clean:
-	rm -rf build
+	$(RM) $(TARGET) $(CAMERA) $(RESOURCE_OBJECT) build/CharterMediaPlayer-1.1.0-Setup.exe

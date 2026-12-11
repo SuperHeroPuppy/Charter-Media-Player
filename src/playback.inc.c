@@ -709,16 +709,8 @@ static DWORD WINAPI playback_thread_proc(LPVOID param) {
     }
     if (FAILED(hr)) { failed = TRUE; goto done; }
 
-    PROPVARIANT duration;
-    PropVariantInit(&duration);
-    if (SUCCEEDED(IMFSourceReader_GetPresentationAttribute(reader, MF_SOURCE_READER_MEDIASOURCE,
-                                                            &MF_PD_DURATION, &duration)) &&
-        duration.vt == VT_UI8) {
-        InterlockedExchange64(&g_player_duration, (LONG64)duration.uhVal.QuadPart);
-    } else if (duration.vt == VT_I8) {
-        InterlockedExchange64(&g_player_duration, (LONG64)duration.hVal.QuadPart);
-    }
-    PropVariantClear(&duration);
+    LONGLONG duration = source_reader_duration(reader);
+    if (duration > 0) InterlockedExchange64(&g_player_duration, duration);
 
     if (start_position > 0) {
         PROPVARIANT pos;
@@ -1046,6 +1038,8 @@ static void set_playing_snapshot_values(const wchar_t *path, const wchar_t *titl
     g_playing_title[ARRAY_LEN(g_playing_title) - 1] = L'\0';
     g_playing_artist[ARRAY_LEN(g_playing_artist) - 1] = L'\0';
     g_playing_is_video = is_video;
+    streamer_source_changed();
+    if (g_main && g_compact_mode) InvalidateRect(g_main, NULL, FALSE);
     update_background_tray_icon();
 }
 
@@ -1056,6 +1050,7 @@ static void stop_playback(void) {
     g_playing_path[0] = L'\0';
     g_playing_title[0] = L'\0';
     g_playing_artist[0] = L'\0';
+    streamer_source_changed();
     update_background_tray_icon();
     g_external_playback = FALSE;
     InterlockedExchange64(&g_player_position, 0);
@@ -1099,6 +1094,7 @@ static BOOL play_media_path_at(const wchar_t *path, const wchar_t *title,
     g_external_playback = external;
     g_is_playing = FALSE;
     g_is_paused = FALSE;
+    streamer_source_changed();
 
     if (is_video) {
         if (g_standalone_role == STANDALONE_NONE) {

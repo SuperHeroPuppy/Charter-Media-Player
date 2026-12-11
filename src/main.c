@@ -113,6 +113,10 @@ static BOOL register_classes(void) {
     wc.lpszClassName = STANDALONE_CLASS;
     if (!RegisterClassExW(&wc)) return FALSE;
 
+    wc.lpszClassName = STREAMER_CLASS;
+    wc.lpfnWndProc = streamer_source_proc;
+    if (!RegisterClassExW(&wc)) return FALSE;
+
     ZeroMemory(&wc, sizeof(wc));
     wc.cbSize = sizeof(wc);
     wc.lpfnWndProc = button_proc;
@@ -195,6 +199,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prev, PWSTR cmd_line, int show
     if (arguments && argument_count > 1 &&
         _wcsicmp(arguments[1], L"--unregister") == 0) {
         unregister_media_file_handlers();
+        register_camera(FALSE);
         LocalFree(arguments);
         return 0;
     }

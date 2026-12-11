@@ -29,6 +29,7 @@ typedef struct MediaDetailsCacheEntry {
     RECT thumbnail_content;
     ULONGLONG size_bytes;
     ULONGLONG last_write_time;
+    LONGLONG duration_100ns;
     BOOL loaded;
 } MediaDetailsCacheEntry;
 
@@ -139,6 +140,7 @@ static BOOL store_media_details_cache(const LibraryItemResult *result) {
         bitmap_alpha_bounds(entry->thumbnail, &entry->thumbnail_content);
     entry->size_bytes = result->size_bytes;
     entry->last_write_time = result->last_write_time;
+    entry->duration_100ns = result->duration_100ns;
     entry->loaded = TRUE;
     return TRUE;
 }
@@ -319,9 +321,37 @@ static wchar_t *propvariant_dup_text(const PROPVARIANT *pv) {
     return NULL;
 }
 
-static void read_track_metadata(const wchar_t *path, wchar_t **title, wchar_t **artist) {
+static LONGLONG duration_from_property(const PROPVARIANT *value) {
+    if (value->vt == VT_UI8 && value->uhVal.QuadPart <= (ULONGLONG)LLONG_MAX)
+        return (LONGLONG)value->uhVal.QuadPart;
+    return value->vt == VT_I8 && value->hVal.QuadPart > 0
+        ? value->hVal.QuadPart : 0;
+}
+
+static LONGLONG source_reader_duration(IMFSourceReader *reader) {
+    PROPVARIANT value;
+    PropVariantInit(&value);
+    LONGLONG duration = 0;
+    if (SUCCEEDED(IMFSourceReader_GetPresentationAttribute(
+            reader, MF_SOURCE_READER_MEDIASOURCE, &MF_PD_DURATION, &value)))
+        duration = duration_from_property(&value);
+    PropVariantClear(&value);
+    return duration;
+}
+
+static LONGLONG probe_track_duration(const wchar_t *path) {
+    IMFSourceReader *reader = NULL;
+    if (FAILED(MFCreateSourceReaderFromURL(path, NULL, &reader))) return 0;
+    LONGLONG duration = source_reader_duration(reader);
+    IMFSourceReader_Release(reader);
+    return duration;
+}
+
+static void read_track_metadata(const wchar_t *path, wchar_t **title, wchar_t **artist,
+                                LONGLONG *duration) {
     if (title) *title = NULL;
     if (artist) *artist = NULL;
+    *duration = 0;
     IPropertyStore *store = NULL;
     HRESULT hr = SHGetPropertyStoreFromParsingName(path, NULL, GPS_BESTEFFORT,
                                                     &IID_IPropertyStore, (void **)&store);
@@ -347,6 +377,11 @@ static void read_track_metadata(const wchar_t *path, wchar_t **title, wchar_t **
         }
         PropVariantClear(&pv);
     }
+
+    PropVariantInit(&pv);
+    if (SUCCEEDED(IPropertyStore_GetValue(store, &PKEY_Media_Duration, &pv)))
+        *duration = duration_from_property(&pv);
+    PropVariantClear(&pv);
 
     IPropertyStore_Release(store);
 }
@@ -666,6 +701,7 @@ static BOOL add_track(const wchar_t *path, ULONGLONG size_bytes,
 
     t.size_bytes = size_bytes;
     t.last_write_time = last_write_time;
+    t.duration_100ns = cache_current ? cached->duration_100ns : 0;
     t.is_video = is_video_extension(path);
     MediaFlagEntry *flags = find_media_flag(path);
     t.starred = flags ? flags->starred : FALSE;
@@ -737,7 +773,11 @@ static DWORD WINAPI library_details_thread(void *param) {
         source->path = NULL;
         result->size_bytes = source->size_bytes;
         result->last_write_time = source->last_write_time;
-        read_track_metadata(result->path, &result->title, &result->artist);
+        read_track_metadata(result->path, &result->title, &result->artist,
+                            &result->duration_100ns);
+        if (!result->duration_100ns &&
+            current_library_generation() == work->generation)
+            result->duration_100ns = probe_track_duration(result->path);
 
         if (current_library_generation() == work->generation) {
             HBITMAP raw = shell_thumbnail_for_path(

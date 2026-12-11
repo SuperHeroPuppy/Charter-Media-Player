@@ -3,6 +3,143 @@
 #include "../src/main.c"
 #include <assert.h>
 
+static void check_media_length(const wchar_t *directory) {
+    wchar_t path[MAX_PATH * 4], label[104];
+    swprintf(path, ARRAY_LEN(path), L"%ls\\duration.wav", directory);
+    assert(SUCCEEDED(CoInitializeEx(NULL, COINIT_MULTITHREADED)));
+    assert(SUCCEEDED(MFStartup(MF_VERSION, MFSTARTUP_FULL)));
+    LONGLONG duration = 0;
+    read_track_metadata(path, NULL, NULL, &duration);
+    assert(duration == 0 || duration == 20000000);
+    assert(probe_track_duration(path) == 20000000);
+    LibraryItemResult result = {
+        .path = path, .size_bytes = 32044, .last_write_time = 10,
+        .duration_100ns = 20000000
+    };
+    assert(store_media_details_cache(&result));
+    assert(add_track(path, result.size_bytes, result.last_write_time));
+    format_media_size_and_length(&g_tracks[0], label, ARRAY_LEN(label));
+    assert(wcsstr(label, L"\x00b7  0:02"));
+    assert(add_track(path, result.size_bytes, result.last_write_time + 1));
+    format_media_size_and_length(&g_tracks[1], label, ARRAY_LEN(label));
+    assert(!wcsstr(label, L"0:02"));
+    free_tracks();
+    free_media_details_cache();
+    MFShutdown();
+    CoUninitialize();
+    puts("Passed: WAV duration probe, file-size and length label, duration cache and file-change invalidation.");
+}
+
+static uint32_t streamer_image_hash(void) {
+    FILE *image = _wfopen(g_streamer_image_path, L"rb");
+    assert(image);
+    BITMAPFILEHEADER file;
+    BITMAPINFOHEADER info;
+    assert(fread(&file, sizeof(file), 1, image) == 1 && file.bfType == 0x4d42);
+    assert(fread(&info, sizeof(info), 1, image) == 1 && info.biBitCount == 24);
+    assert(info.biWidth == S(STREAMER_WIDTH) && info.biHeight == S(STREAMER_HEIGHT));
+    assert(fseek(image, file.bfOffBits, SEEK_SET) == 0);
+    uint32_t hash = 2166136261u;
+    for (DWORD i = 0; i < info.biSizeImage; ++i) {
+        int byte = fgetc(image);
+        assert(byte != EOF);
+        hash = (hash ^ (unsigned char)byte) * 16777619u;
+    }
+    assert(fgetc(image) == EOF);
+    fclose(image);
+    return hash;
+}
+
+static void check_compact_windows(const wchar_t *directory) {
+    HDESK original = GetThreadDesktop(GetCurrentThreadId());
+    HDESK desktop = CreateDesktopW(L"CharterRegressionDesktop", NULL, NULL, 0,
+        DESKTOP_CREATEWINDOW | DESKTOP_READOBJECTS | DESKTOP_WRITEOBJECTS, NULL);
+    assert(desktop && SetThreadDesktop(desktop));
+    assert(register_classes());
+    g_main = CreateWindowExW(0, L"STATIC", APP_TITLE, WS_OVERLAPPEDWINDOW,
+        50, 50, 1020, 700, NULL, NULL, g_instance, NULL);
+    assert(g_main);
+    WINDOWPLACEMENT before = { .length = sizeof(before) };
+    ShowWindow(g_main, SW_SHOWMAXIMIZED);
+    assert(IsZoomed(g_main) && GetWindowPlacement(g_main, &before));
+    g_compact_background_enabled = g_pinned_background_enabled = TRUE;
+    enter_compact_mode(TRUE);
+    RECT pinned;
+    assert(g_compact_pinned_active && !IsZoomed(g_main) && !IsIconic(g_main));
+    assert(GetWindowRect(g_main, &pinned));
+    assert(pinned.right - pinned.left == S(560) && pinned.bottom - pinned.top == S(132));
+    leave_compact_mode();
+    WINDOWPLACEMENT after = { .length = sizeof(after) };
+    assert(IsZoomed(g_main) && GetWindowPlacement(g_main, &after));
+    assert(EqualRect(&after.rcNormalPosition, &before.rcNormalPosition));
+    assert(!(GetWindowLongPtrW(g_main, GWL_EXSTYLE) & WS_EX_TOPMOST));
+
+    wcscpy(g_app_data_root, directory);
+    swprintf(g_player_config_path, ARRAY_LEN(g_player_config_path),
+              L"%ls\\streamer-test.cfg", directory);
+    show_streamer_source();
+    HWND source = g_streamer_source;
+    assert(source && !GetWindow(source, GW_OWNER));
+    ShowWindow(g_main, SW_HIDE);
+    assert(IsWindowVisible(source));
+    show_streamer_source();
+    assert(g_streamer_source == source);
+    ValidateRect(source, NULL);
+    g_is_playing = TRUE;
+    set_playing_snapshot_values(L"test.wav", L"First track", L"Test artist", FALSE);
+    assert(GetUpdateRect(source, NULL, FALSE));
+    wchar_t title[64];
+    GetWindowTextW(source, title, ARRAY_LEN(title));
+    assert(wcscmp(title, STREAMER_TITLE) == 0);
+    SendMessageW(source, WM_CLOSE, 0, 0);
+    assert(!g_streamer_source && !IsWindowVisible(g_main) && g_streamer_enabled);
+    uint32_t idle = streamer_image_hash();
+    WIN32_FILE_ATTRIBUTE_DATA old, updated;
+    assert(GetFileAttributesExW(g_streamer_image_path, GetFileExInfoStandard, &old));
+    g_streamer_next_update = 0;
+    wnd_proc(g_main, WM_TIMER, 1, 0);
+    uint32_t first = streamer_image_hash();
+    assert(first != idle && !g_streamer_image_dirty);
+    assert(GetFileAttributesExW(g_streamer_image_path, GetFileExInfoStandard, &updated));
+    assert(CompareFileTime(&updated.ftLastWriteTime, &old.ftLastWriteTime) > 0);
+    set_playing_snapshot_values(L"other.wav", L"Second track", L"Second artist", FALSE);
+    g_streamer_next_update = 0;
+    wnd_proc(g_main, WM_TIMER, 1, 0);
+    assert(streamer_image_hash() != first);
+    /* The camera publisher also renders independently of either window. */
+    CharterCameraFrames *camera = calloc(1, sizeof(*camera));
+    assert(camera);
+    g_camera_frames = camera;
+    wnd_proc(g_main, WM_TIMER, 1, 0);
+    assert(camera->active && !(camera->sequence & 1));
+    assert(camera->pixels[0] == 16); /* Black area outside the centered card. */
+    assert(camera->pixels[CAMERA_WIDTH * (CAMERA_HEIGHT / 2) + CAMERA_WIDTH - 5] > 16);
+    LONG sequence = camera->sequence;
+    set_playing_snapshot_values(L"third.wav", L"Third track", L"Third artist", FALSE);
+    wnd_proc(g_main, WM_TIMER, 1, 0);
+    assert(camera->sequence > sequence);
+    g_camera_frames = NULL;
+    free(camera);
+    assert(save_player_preferences());
+    g_streamer_enabled = FALSE;
+    load_player_preferences();
+    assert(g_streamer_enabled);
+    stop_streamer_source();
+    assert(!g_streamer_enabled && streamer_image_hash() == idle);
+    set_playing_snapshot_values(L"ignored.wav", L"After stop", L"Test artist", FALSE);
+    wnd_proc(g_main, WM_TIMER, 1, 0);
+    assert(streamer_image_hash() == idle);
+    g_streamer_image_path[0] = g_player_config_path[0] = g_app_data_root[0] = L'\0';
+    g_is_playing = FALSE;
+    g_playing_path[0] = g_playing_title[0] = g_playing_artist[0] = L'\0';
+    g_compact_background_enabled = g_pinned_background_enabled = FALSE;
+    DestroyWindow(g_main);
+    g_main = NULL;
+    assert(SetThreadDesktop(original));
+    CloseDesktop(desktop);
+    puts("Passed: pinned-frame restore, independent Streamer Source preview, live OBS image with both windows hidden, and start/stop preferences.");
+}
+
 static void rows(const size_t *indices, size_t count) {
     ListView_DeleteAllItems(g_list);
     int visible = 0;
@@ -293,6 +430,8 @@ int wmain(int argc, wchar_t **argv) {
     g_dpi = 96;
     initialize_theme_palette();
     create_fonts();
+    check_compact_windows(argv[1]);
+    check_media_length(argv[1]);
     INITCOMMONCONTROLSEX controls = {sizeof(controls), ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES};
     assert(InitCommonControlsEx(&controls));
     HWND parent = CreateWindowExW(0, L"STATIC", L"Charter hidden regression fixture",

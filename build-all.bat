@@ -9,6 +9,5 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\build-installer
 if errorlevel 1 exit /b 1
 
 echo.
-echo Both release files are ready in build:
-echo   CharterMediaPlayer.exe
+echo Windows installer is ready in build:
 echo   CharterMediaPlayer-1.1.0-Setup.exe

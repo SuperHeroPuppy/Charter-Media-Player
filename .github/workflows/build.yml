@@ -34,7 +34,5 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: CharterMediaPlayer-windows
-          path: |
-            build/CharterMediaPlayer.exe
-            build/CharterMediaPlayer-1.1.0-Setup.exe
+          path: build/CharterMediaPlayer-1.1.0-Setup.exe
           if-no-files-found: error

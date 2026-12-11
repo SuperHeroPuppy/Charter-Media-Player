@@ -557,6 +557,11 @@ static void apply_active_theme(void) {
                      RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
         if (g_video_window) InvalidateRect(g_video_window, NULL, TRUE);
     }
+    if (g_streamer_source) {
+        BOOL dark = !g_theme_is_light;
+        DwmSetWindowAttribute(g_streamer_source, 20, &dark, sizeof(dark));
+    }
+    streamer_source_changed();
 }
 
 static void theme_open_builder(void) {

@@ -1,6 +1,6 @@
 ; Call To ORDER installer. Keep AppId and install path stable for later updates.
 #ifndef CharterBinary
-  #define CharterBinary "..\build\CharterMediaPlayer.exe"
+  #define CharterBinary "..\.build-stage\CharterMediaPlayer.exe"
 #endif
 
 [Setup]
@@ -23,7 +23,7 @@ SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
 AppMutex=Local\SuperNetwork.CharterMediaPlayer.SingleInstance,Local\SuperNetwork.CharterMediaPlayer.Running
-VersionInfoVersion=1.1.0.1035
+VersionInfoVersion=1.1.0.1036
 VersionInfoDescription=Charter Media Player - Call To ORDER installer
 
 [Tasks]
@@ -31,6 +31,7 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 
 [Files]
 Source: "{#CharterBinary}"; DestDir: "{app}"; DestName: "CharterMediaPlayer.exe"; Flags: ignoreversion
+Source: "..\.build-stage\CharterStreamerCamera.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\release.json"; DestDir: "{app}"; Flags: ignoreversion
 
 [InstallDelete]

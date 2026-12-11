@@ -42,6 +42,7 @@
 #include "../resources/resource.h"
 #include <stdlib.h>
 #include <stdio.h>
+#include "camera_frames.h"
 
 #ifdef _MSC_VER
 #pragma comment(lib, "comctl32.lib")
@@ -74,10 +75,12 @@
 #define SLIDER_CLASS     L"CharterMediaPlayerSlider"
 #define PLAYLIST_DIALOG_CLASS L"CharterMediaPlayerPlaylistDialog"
 #define VIDEO_CLASS      L"CharterMediaPlayerVideoWindow"
+#define STREAMER_CLASS   L"CharterStreamerSourceWindow"
+#define STREAMER_TITLE   L"Charter - Streamer Source"
 #define APP_TITLE        L"Charter Media Player"
 #define APP_RELEASE_VERSION L"R 1.1.0"
 #define APP_RELEASE_NAME L"Call To ORDER"
-#define APP_BUILD_NUMBER L"1035-PLAY"
+#define APP_BUILD_NUMBER L"1036-CAM"
 #define APP_REGISTERED_NAME L"Charter Media Player"
 #define APP_COPYDATA_OPEN_MEDIA 0x434D504DUL
 
@@ -151,6 +154,11 @@
 #define ID_QUEUE_LIST       1067
 #define ID_LIBRARY_SYNC     1069
 #define ID_DISCORD_HIDE_BLACKLIST 1071
+#define ID_STREAMER_SOURCE 1072
+#define ID_STREAMER_PREVIEW 1073
+#define ID_STREAMER_COPY_PATH 1074
+#define ID_STREAMER_STOP 1075
+#define ID_STREAMER_CAMERA 1076
 
 #define DISCORD_PROVIDED_APP_ID L"1552645707192733697"
 
@@ -254,6 +262,7 @@ typedef struct Track {
     wchar_t extension[16];
     ULONGLONG size_bytes;
     ULONGLONG last_write_time;
+    LONGLONG duration_100ns;
     int image_index;
     BOOL is_video;
     BOOL starred;
@@ -368,6 +377,9 @@ static HWND g_discord_mode;
 static HWND g_discord_privacy;
 static HWND g_migrate_storage;
 static HWND g_library_sync_button;
+static HWND g_streamer_source_button;
+static HWND g_streamer_source;
+static BOOL g_streamer_enabled;
 static HWND g_default_apps;
 static HWND g_background_listening;
 static HWND g_compact_minimize;
@@ -493,7 +505,7 @@ static BOOL g_compact_background_enabled;
 static BOOL g_compact_mode;
 static BOOL g_compact_resize_in_progress;
 static BOOL g_compact_pinned_active;
-static RECT g_restore_window_rect;
+static WINDOWPLACEMENT g_restore_window_placement;
 static BOOL g_background_listening_enabled;
 static BOOL g_pinned_background_enabled;
 static BOOL g_priority_media_keys_enabled;
@@ -587,6 +599,7 @@ typedef struct LibraryItemResult {
     HBITMAP thumbnail;
     ULONGLONG size_bytes;
     ULONGLONG last_write_time;
+    LONGLONG duration_100ns;
 } LibraryItemResult;
 
 typedef struct LibraryBatchResult {
@@ -605,6 +618,7 @@ static void refresh_library(void);
 static void update_button_enabled_state(void);
 static void layout_ui(HWND hwnd);
 static void update_page_visibility(void);
+static void streamer_source_changed(void);
 static void slider_set_value(HWND hwnd, int value);
 static BOOL show_playlist_editor(int playlist_index);
 static void stop_playback(void);
