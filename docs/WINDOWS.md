@@ -6,12 +6,11 @@ for the source and build commands in this guide.
 A lightweight native Windows audio/video downloader, media library, playlist manager,
 and dedicated player written in C for Windows 10 and 11.
 
-Current source build: **R 1.1.0 Call To ORDER (build 1035-PLAY)**
+Current source build: **R 1.1.0 Call To ORDER (build 1036-CAM)**
 
 Build identifiers use `sequence-feature`: the numeric sequence increases for new
-builds, while the short suffix records their focus. `1035-PLAY` updates playback,
-library interactions, and Discord synchronization. This source checkpoint does
-not create a new full release.
+builds, while the short suffix records their focus. `1036-CAM` adds Streamer Source,
+its virtual camera, and track lengths in the library and playlists.
 
 Charter's Win32 layout, redraw, and buffered-paint helpers live in the separate
 [`Charter-GAPI`](https://github.com/SuperHeroPuppy/Charter-GAPI) project. This repository includes a snapshot under
@@ -27,8 +26,9 @@ Command Prompt:
 build-all.bat
 ```
 
-This builds `build/CharterMediaPlayer.exe` and
-`build/CharterMediaPlayer-1.1.0-Setup.exe` in one run. The installer is per-user, registers
+Distribute `build/CharterMediaPlayer-1.1.0-Setup.exe`. It contains the program and camera DLL.
+The outer Charter build script copies just that installer to `Builds/Windows`.
+The installer is per-user, registers
 Charter as an available media-file handler, creates a Start menu shortcut, and
 keeps the same application ID and install path for future updates. Running the
 installer again offers Repair or Uninstall. Setup and Uninstall wait for all
@@ -51,8 +51,9 @@ $env:CHARTER_SIGNING_THUMBPRINT = "YOUR_CERTIFICATE_THUMBPRINT"
 .\scripts\sign-release.bat
 ```
 
-`scripts/sign-release.bat` signs with SHA-256, applies an RFC 3161 timestamp, and verifies
-the result. It requires SignTool from the Windows SDK. Keep certificates and
+`scripts/sign-release.bat` signs the staged program and camera DLL, rebuilds the installer
+with those files, then signs the installer. It uses SHA-256 and an RFC 3161 timestamp
+and verifies each signature. It requires SignTool from the Windows SDK. Keep certificates and
 credentials outside the repository, sign every released executable consistently,
 and never modify the executable after signing it.
 
@@ -280,6 +281,18 @@ Discord can show the video's public thumbnail. Local-only artwork cannot be sent
 through Discord Rich Presence, so imported files use the Developer Portal
 application icon. The application name comes from the selected Discord Application ID.
 
+### Streamer Source
+
+Choose **Settings → Streamer Source → Enable virtual camera**. In Discord,
+select **Charter Streamer Camera** under **Voice & Video → Camera**. In OBS,
+select the same camera in a **Video Capture Device** source. If Discord was open
+when the camera was enabled, quit it from the system tray and reopen it to refresh
+the camera list.
+
+The camera shows the current track's title, artist, and artwork while Charter
+runs in the tray. The same menu can open a window for screen sharing or copy the
+path to a live OBS Image source.
+
 LIBRARY METADATA
 ----------------
 Charter reads Windows file metadata for each track. The main list displays:
@@ -407,32 +420,25 @@ source file. See [Windows architecture](WINDOWS_ARCHITECTURE.md) for the module 
 
 BUILDING WITH MSYS2 UCRT64
 --------------------------
-From the repository directory:
+From the repository directory, run `make` to build the installer.
+To compile the program and camera DLL for development only:
 
 ```sh
 bash scripts/build-program.sh
 ```
 
-Alternatively:
-
-```sh
-make
-```
-
 BUILDING FROM CMD
 -----------------
-Run `build-all.bat` to build both the direct program and the installer. Inno Setup 6
-is required for the installer. For just the program, run `scripts\build-program.bat`.
-
-The finished program is `build/CharterMediaPlayer.exe`. `scripts\build-program.bat` also detects
-the default `C:\msys64\ucrt64\bin` installation when GCC is not already on `PATH`.
+Run `build-all.bat` to create the installer in `build/`. Inno Setup 6 is required.
+For local development, `scripts\build-program.bat` writes the program and camera DLL
+to `.build-stage/`. It detects `C:\msys64\ucrt64\bin` when GCC is not on `PATH`.
 
 GITHUB
 ------
 
 Generated files are excluded by `.gitignore`, text and binary attributes are
 defined, and `.github/workflows/build.yml` builds and uploads the Windows
-executable and installer for pushes and pull requests.
+installer for pushes and pull requests.
 
 No license has been selected for the project. Choose and add the license you want
 before publishing if other people should be allowed to reuse or redistribute the

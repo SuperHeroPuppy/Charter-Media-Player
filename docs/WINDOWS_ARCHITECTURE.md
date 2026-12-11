@@ -70,10 +70,10 @@ CharterGAPI is maintained as a separate project. Charter compiles its local
 `components/CharterGAPI` snapshot, and `scripts/sync-gapi.ps1` copies updated
 source from the sibling project into that snapshot.
 
-The scripts in `scripts/`, `build-all.bat`, and the Makefile place generated files under `build/`, which is
-excluded from version control.
+The Windows installer goes in `build/`. Compiled package inputs and test
+executables stay in `.build-stage/`. Both directories are ignored by Git.
 
 `build-all.bat` calls `scripts/build-program.bat` once and then
-`scripts/build-installer.ps1` to package the same executable with the Inno
-Setup script in `installer/`. The installer uses a stable per-user AppId and
-installs `release.json` for a future updater.
+`scripts/build-installer.ps1` to package the executable and camera DLL with the
+Inno Setup script in `installer/`. The installer uses a stable per-user AppId
+and installs `release.json` for a future updater.
