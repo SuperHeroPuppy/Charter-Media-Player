@@ -9,8 +9,9 @@ and dedicated player written in C for Windows 10 and 11.
 Current source build: **R 1.1.0 Call To ORDER (build 1036-CAM)**
 
 Build identifiers use `sequence-feature`: the numeric sequence increases for new
-builds, while the short suffix records their focus. `1036-CAM` adds Streamer Source,
-its virtual camera, and track lengths in the library and playlists.
+builds, while the short suffix records their focus. `1036-CAM` adds the Streamer
+Source virtual camera, track lengths in the library and playlists, a theme option
+for media type badges, and a faster Update option in Setup.
 
 Charter's Win32 layout, redraw, and buffered-paint helpers live in the separate
 [`Charter-GAPI`](https://github.com/SuperHeroPuppy/Charter-GAPI) project. This repository includes a snapshot under
@@ -30,11 +31,12 @@ Distribute `build/CharterMediaPlayer-1.1.0-Setup.exe`. It contains the program a
 The outer Charter build script copies just that installer to `Builds/Windows`.
 The installer is per-user, registers
 Charter as an available media-file handler, creates a Start menu shortcut, and
-keeps the same application ID and install path for future updates. Running the
-installer again offers Repair or Uninstall. Setup and Uninstall wait for all
-Charter players to close before replacing or removing the program. Uninstall
-leaves the media library and preferences in AppData. An updater is
-not included in this release; `release.json` supplies version metadata for one.
+keeps the same application ID and install path for future updates. Running Setup
+again offers **Update**, **Repair**, or **Uninstall**. Update skips files that
+already match, and Setup asks you to quit Charter only when it needs to replace
+the program. OBS and Discord can stay open while Setup installs a new camera DLL
+beside the one they already loaded. Uninstall preserves the media library and
+preferences in AppData. To update manually, run the current Setup installer.
 
 ### Windows publisher and release signing
 
@@ -181,8 +183,8 @@ default while retaining the saved device choice for a later refresh or restart.
 Themes are stored as UTF-8 JSON in the active Charter app-data folder's `Themes`
 subfolder (`%LOCALAPPDATA%\Charter Media Player\Themes` after migration).
 `active.json` remembers the selection. Create a theme to reveal the Theme Builder,
-where every application palette color and the body/display font families can be
-edited. Each color swatch explains where it appears. In particular, Selected
+where you can edit the palette and fonts. **Media type badges** toggles the audio
+and video badges on artwork. Each color swatch explains where it appears. In particular, Selected
 media row colors selected library/playlist entries, Text on accent colors the
 text/icons on accent-filled buttons, and Unfilled slider track is separate from
 Strong outlines. Theme JSON filenames follow their theme names. The built-in Default
