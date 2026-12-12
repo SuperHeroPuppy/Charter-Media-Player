@@ -78,6 +78,7 @@ static int g_active_theme_index;
 static BOOL g_theme_selector_updating;
 static BOOL g_theme_builder_open;
 static int g_theme_builder_scroll;
+static BOOL g_theme_show_media_type_badges = TRUE;
 static COLORREF g_theme_dialog_colors[16];
 static HANDLE g_theme_change_handle = INVALID_HANDLE_VALUE;
 static BOOL g_theme_refresh_pending;
@@ -88,6 +89,7 @@ static void theme_set_base_palette(BOOL light) {
     wcscpy(g_theme_body_font, L"Segoe UI Variable Text");
     wcscpy(g_theme_display_font, L"Segoe UI Variable Display");
     g_theme_is_light = light;
+    g_theme_show_media_type_badges = TRUE;
 }
 
 static void initialize_theme_palette(void) {
@@ -195,25 +197,48 @@ static BOOL json_scan_string(const wchar_t **cursor, wchar_t *out,
     return TRUE;
 }
 
-static BOOL json_theme_string(const wchar_t *json, const wchar_t *key,
-                              wchar_t *out, size_t capacity) {
-    if (!json || !capacity) return FALSE;
+static const wchar_t *json_theme_value(const wchar_t *json, const wchar_t *key) {
+    if (!json) return NULL;
     const wchar_t *at = json;
     while (*at) {
         if (*at != L'"') { ++at; continue; }
         wchar_t token[80];
         BOOL truncated = FALSE;
         if (!json_scan_string(&at, token, ARRAY_LEN(token), &truncated))
-            return FALSE;
+            return NULL;
         const wchar_t *next = at;
         while (iswspace(*next)) ++next;
         if (truncated || *next != L':' || wcscmp(token, key) != 0) continue;
         at = next + 1;
         while (iswspace(*at)) ++at;
-        truncated = FALSE;
-        return json_scan_string(&at, out, capacity, &truncated) && !truncated;
+        return at;
     }
-    return FALSE;
+    return NULL;
+}
+
+static BOOL json_theme_string(const wchar_t *json, const wchar_t *key,
+                              wchar_t *out, size_t capacity) {
+    if (!capacity) return FALSE;
+    const wchar_t *at = json_theme_value(json, key);
+    BOOL truncated = FALSE;
+    return at && json_scan_string(&at, out, capacity, &truncated) && !truncated;
+}
+
+static BOOL json_theme_bool(const wchar_t *json, const wchar_t *key, BOOL fallback) {
+    const wchar_t *value = json_theme_value(json, key);
+    if (!value) return fallback;
+    BOOL enabled;
+    if (wcsncmp(value, L"true", 4) == 0) {
+        enabled = TRUE;
+        value += 4;
+    } else if (wcsncmp(value, L"false", 5) == 0) {
+        enabled = FALSE;
+        value += 5;
+    } else {
+        return fallback;
+    }
+    while (iswspace(*value)) ++value;
+    return *value == L',' || *value == L'}' ? enabled : fallback;
 }
 
 static void append_theme_json_string(wchar_t *output, size_t capacity,
@@ -235,6 +260,7 @@ static BOOL theme_read_entry(const ThemeEntry *entry) {
     wchar_t base[32];
     if (json_theme_string(json, L"base", base, ARRAY_LEN(base)) &&
         _wcsicmp(base, L"light") == 0) theme_set_base_palette(TRUE);
+    g_theme_show_media_type_badges = json_theme_bool(json, L"showMediaTypeBadges", TRUE);
     json_theme_string(json, L"bodyFont", g_theme_body_font,
                       ARRAY_LEN(g_theme_body_font));
     json_theme_string(json, L"displayFont", g_theme_display_font,
@@ -271,7 +297,9 @@ static BOOL theme_save_entry_to_path(const ThemeEntry *entry, const wchar_t *pat
     used += swprintf(json + used, ARRAY_LEN(json) - used,
                      L"\",\n  \"displayFont\": \"");
     append_theme_json_string(json, ARRAY_LEN(json), &used, g_theme_display_font);
-    used += swprintf(json + used, ARRAY_LEN(json) - used, L"\",\n  \"colors\": {\n");
+    used += swprintf(json + used, ARRAY_LEN(json) - used,
+                     L"\",\n  \"showMediaTypeBadges\": %ls,\n  \"colors\": {\n",
+                     g_theme_show_media_type_badges ? L"true" : L"false");
     for (int color = 0; color < TC_COUNT; ++color) {
         COLORREF rgb = g_theme_colors[color];
         used += swprintf(json + used, ARRAY_LEN(json) - used,
@@ -501,7 +529,23 @@ static BOOL theme_pick_font(BOOL display) {
     return TRUE;
 }
 
+static void theme_refresh_media_type_badges_button(void) {
+    if (!g_theme_media_type_badges_button) return;
+    SetWindowTextW(g_theme_media_type_badges_button, g_theme_show_media_type_badges
+        ? L"Media type badges: On" : L"Media type badges: Off");
+    InvalidateRect(g_theme_media_type_badges_button, NULL, FALSE);
+}
+
+static void theme_toggle_media_type_badges(void) {
+    if (!g_theme_builder_open || g_active_theme_index == 0) return;
+    g_theme_show_media_type_badges = !g_theme_show_media_type_badges;
+    theme_refresh_media_type_badges_button();
+    if (g_main) RedrawWindow(g_main, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN);
+    streamer_source_changed();
+}
+
 static void apply_active_theme(void) {
+    theme_refresh_media_type_badges_button();
     if (g_search_brush) DeleteObject(g_search_brush);
     if (g_sidebar_brush) DeleteObject(g_sidebar_brush);
     g_search_brush = CreateSolidBrush(C_SURFACE);
@@ -569,6 +613,7 @@ static void theme_open_builder(void) {
     g_theme_builder_open = TRUE;
     g_theme_builder_scroll = 0;
     SetWindowTextW(g_theme_name_edit, g_theme_entries[g_active_theme_index].name);
+    theme_refresh_media_type_badges_button();
     update_page_visibility();
     layout_ui(g_main);
     SetFocus(g_theme_name_edit);

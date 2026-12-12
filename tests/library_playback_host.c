@@ -3,6 +3,49 @@
 #include "../src/main.c"
 #include <assert.h>
 
+static void check_theme_media_type_badges(const wchar_t *directory) {
+    ThemeEntry custom = { L"Badge fixture", L"badges.json", 3 };
+    assert(wcslen(directory) < ARRAY_LEN(g_themes_root));
+    wcscpy(g_themes_root, directory);
+    wchar_t path[MAX_PATH * 4];
+    theme_file_path(custom.file_name, path, ARRAY_LEN(path));
+
+    g_active_theme_index = 1;
+    g_theme_builder_open = TRUE;
+    theme_toggle_media_type_badges();
+    assert(theme_save_entry(&custom));
+    initialize_theme_palette();
+    assert(theme_read_entry(&custom));
+
+    HDC dc = CreateCompatibleDC(NULL);
+    HBITMAP bitmap = CreateBitmap(64, 64, 1, 32, NULL);
+    assert(dc && bitmap);
+    HGDIOBJ old = SelectObject(dc, bitmap);
+    RECT art = {0, 0, 64, 64};
+    COLORREF background = RGB(230, 12, 200);
+    HBRUSH brush = CreateSolidBrush(background);
+    FillRect(dc, &art, brush);
+    draw_media_type_badge(dc, art, FALSE);
+    draw_media_type_badge(dc, art, TRUE);
+    assert(GetPixel(dc, 54, 54) == background);
+
+    /* Older files lack the preference. Selecting one must restore the badges
+       even immediately after using a theme that hides them. */
+    assert(write_utf8_theme_file(path, L"{\"schema\":1,\"name\":\"Legacy\",\"colors\":{}}"));
+    assert(theme_read_entry(&custom));
+    draw_media_type_badge(dc, art, TRUE);
+    assert(GetPixel(dc, 54, 54) != background);
+    SelectObject(dc, old);
+    DeleteObject(brush);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+    g_theme_builder_open = FALSE;
+    g_active_theme_index = 0;
+    g_themes_root[0] = L'\0';
+    initialize_theme_palette();
+    puts("Passed: hidden audio and video badges are saved with the theme and legacy themes still display them.");
+}
+
 static void check_media_length(const wchar_t *directory) {
     wchar_t path[MAX_PATH * 4], label[104];
     swprintf(path, ARRAY_LEN(path), L"%ls\\duration.wav", directory);
@@ -432,6 +475,7 @@ int wmain(int argc, wchar_t **argv) {
     create_fonts();
     check_compact_windows(argv[1]);
     check_media_length(argv[1]);
+    check_theme_media_type_badges(argv[1]);
     INITCOMMONCONTROLSEX controls = {sizeof(controls), ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES};
     assert(InitCommonControlsEx(&controls));
     HWND parent = CreateWindowExW(0, L"STATIC", L"Charter hidden regression fixture",

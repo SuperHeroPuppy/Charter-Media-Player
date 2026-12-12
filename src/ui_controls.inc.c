@@ -120,6 +120,7 @@ static void draw_themed_ui_icon(HDC dc, HICON icon, int x, int y,
 }
 
 static void draw_media_type_badge(HDC dc, RECT art, BOOL video) {
+    if (!g_theme_show_media_type_badges) return;
     int size = S(20);
     RECT badge = { art.right - size, art.bottom - size, art.right, art.bottom };
     fill_round_rect(dc, badge, size / 2, C_PLAYER);
@@ -318,7 +319,7 @@ static void paint_button(HWND hwnd, HDC dc) {
         id == ID_THEME_IMPORT || id == ID_THEME_EXPORT || id == ID_THEME_REFRESH ||
         id == ID_THEME_BACK ||
         id == ID_THEME_SAVE || id == ID_THEME_BODY_FONT ||
-        id == ID_THEME_DISPLAY_FONT) parent_fill = C_CARD;
+        id == ID_THEME_DISPLAY_FONT || id == ID_THEME_MEDIA_TYPE_BADGES) parent_fill = C_CARD;
     if (id == ID_CLEAR_MATCHES) parent_fill = C_CARD_ALT;
     HBRUSH outside = CreateSolidBrush(parent_fill);
     FillRect(dc, &rc, outside);
@@ -361,6 +362,7 @@ static void paint_button(HWND hwnd, HDC dc) {
                    (id == ID_COMPACT_MINIMIZE && g_compact_background_enabled) ||
                    (id == ID_PINNED_BACKGROUND && g_pinned_background_enabled) ||
                    (id == ID_PRIORITY_MEDIA_KEYS && g_priority_media_keys_enabled) ||
+                   (id == ID_THEME_MEDIA_TYPE_BADGES && g_theme_show_media_type_badges) ||
                    (id == ID_STAR_MEDIA && selected_media && selected_media->starred) ||
                    (id == ID_HEART_MEDIA && selected_media && selected_media->liked);
     if (toggled && enabled) {

@@ -301,6 +301,7 @@ static void update_page_visibility(void) {
     cgapi_set_visible(g_theme_name_edit, (settings_page && g_theme_builder_open) ? SW_SHOW : SW_HIDE);
     cgapi_set_visible(g_theme_body_font_button, (settings_page && g_theme_builder_open) ? SW_SHOW : SW_HIDE);
     cgapi_set_visible(g_theme_display_font_button, (settings_page && g_theme_builder_open) ? SW_SHOW : SW_HIDE);
+    cgapi_set_visible(g_theme_media_type_badges_button, (settings_page && g_theme_builder_open) ? SW_SHOW : SW_HIDE);
 
     InvalidateRect(g_nav_library, NULL, FALSE);
     InvalidateRect(g_nav_downloads, NULL, FALSE);
@@ -496,6 +497,8 @@ static void create_ui(HWND hwnd) {
     g_theme_save = make_button(hwnd, ID_THEME_SAVE, L"Save theme");
     g_theme_body_font_button = make_button(hwnd, ID_THEME_BODY_FONT, L"Body font");
     g_theme_display_font_button = make_button(hwnd, ID_THEME_DISPLAY_FONT, L"Display font");
+    g_theme_media_type_badges_button = make_button(hwnd, ID_THEME_MEDIA_TYPE_BADGES,
+                                                  L"Media type badges: On");
     g_theme_name_edit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
         0, 0, S(220), S(32), hwnd, (HMENU)(INT_PTR)ID_THEME_NAME,
@@ -696,6 +699,8 @@ static void layout_ui(HWND hwnd) {
                S(174), S(156), S(32));
     cgapi_layout_move(&layout, g_theme_display_font_button, content_left + inner + S(434),
                S(174), S(156), S(32));
+    cgapi_layout_move(&layout, g_theme_media_type_badges_button, content_left + inner,
+                      S(214), S(210), S(32));
 
     cgapi_layout_end(&layout);
     static int rounded_width, rounded_height, rounded_radius;
@@ -862,6 +867,8 @@ static void paint_settings_overview(HDC dc, int content_left, int content_right)
                    DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 }
 
+#define THEME_COLOR_GRID_TOP 258
+
 static int theme_builder_columns(int card_width) {
     return card_width >= S(720) ? 2 : 1;
 }
@@ -874,13 +881,13 @@ static void paint_theme_builder(HDC dc, int content_left, int content_right,
     RECT title = { card.left + S(112), S(124), card.right - S(160), S(156) };
     draw_text_line(dc, L"Theme Builder", title, g_font_section, C_TEXT,
                    DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-    RECT hint = { card.left + S(16), S(207), card.right - S(16), S(226) };
+    RECT hint = { card.left + S(236), S(214), card.right - S(16), S(246) };
     draw_text_line(dc,
                    L"Each color lists where it appears. Click to edit, scroll for more, then save.",
                    hint, g_font_small, C_TEXT_DIM,
                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
-    int grid_top = S(230), grid_bottom = card.bottom - S(12);
+    int grid_top = S(THEME_COLOR_GRID_TOP), grid_bottom = card.bottom - S(12);
     int row_h = S(70), gap = S(12);
     int columns = theme_builder_columns(card.right - card.left);
     int col_w = (card.right - card.left - S(32) - gap * (columns - 1)) / columns;
@@ -2220,7 +2227,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                 RECT client;
                 GetClientRect(hwnd, &client);
                 int left = S(220) + S(28), right = client.right - S(28);
-                int grid_top = S(230), grid_bottom = client.bottom - S(104) - S(28);
+                int grid_top = S(THEME_COLOR_GRID_TOP);
+                int grid_bottom = client.bottom - S(104) - S(28);
                 int gap = S(12);
                 int columns = theme_builder_columns(right - left);
                 int col_w = (right - left - S(32) - gap * (columns - 1)) / columns;
@@ -2274,8 +2282,10 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                 POINT point = { (short)LOWORD(lParam), (short)HIWORD(lParam) };
                 ScreenToClient(hwnd, &point);
                 if (point.x >= S(220) + S(28) && point.x < client.right - S(28) &&
-                    point.y >= S(230) && point.y < client.bottom - S(104) - S(16)) {
-                    int visible = max(0, (client.bottom - S(104) - S(28) - S(230)) / S(70));
+                    point.y >= S(THEME_COLOR_GRID_TOP) &&
+                    point.y < client.bottom - S(104) - S(16)) {
+                    int grid_bottom = client.bottom - S(104) - S(28);
+                    int visible = max(0, (grid_bottom - S(THEME_COLOR_GRID_TOP)) / S(70));
                     int columns = theme_builder_columns(client.right - S(220) - S(56));
                     int max_scroll = max(0, (TC_COUNT + columns - 1) / columns - visible);
                     int change = (short)HIWORD(wParam) > 0 ? -1 : 1;
@@ -2486,6 +2496,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                 theme_pick_font(FALSE);
             } else if (id == ID_THEME_DISPLAY_FONT && code == BN_CLICKED) {
                 theme_pick_font(TRUE);
+            } else if (id == ID_THEME_MEDIA_TYPE_BADGES && code == BN_CLICKED) {
+                theme_toggle_media_type_badges();
             } else if (id == ID_DISCORD_TOGGLE && code == BN_CLICKED) {
                 toggle_discord_presence();
             } else if (id == ID_DISCORD_MODE && code == BN_CLICKED) {

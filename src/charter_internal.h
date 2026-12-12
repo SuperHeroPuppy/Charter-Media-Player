@@ -159,6 +159,7 @@
 #define ID_STREAMER_COPY_PATH 1074
 #define ID_STREAMER_STOP 1075
 #define ID_STREAMER_CAMERA 1076
+#define ID_THEME_MEDIA_TYPE_BADGES 1077
 
 #define DISCORD_PROVIDED_APP_ID L"1552645707192733697"
 
@@ -397,6 +398,7 @@ static HWND g_theme_save;
 static HWND g_theme_name_edit;
 static HWND g_theme_body_font_button;
 static HWND g_theme_display_font_button;
+static HWND g_theme_media_type_badges_button;
 
 static HFONT g_font_body;
 static HFONT g_font_body_semibold;
