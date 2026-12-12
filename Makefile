@@ -13,7 +13,7 @@ RESOURCE_SCRIPT := resources/CharterMediaPlayer.rc
 ICON_RESOURCES := assets/CharterMediaPlayer.ico $(wildcard assets/icons/*.ico)
 
 CFLAGS := -Isrc -Iresources -Icomponents/CharterGAPI/include -O2 -std=c11 -Wall -Wextra -Wpedantic
-LDFLAGS := -municode -mwindows
+LDFLAGS := -municode -mwindows -Wl,--no-insert-timestamp
 LDLIBS := -lgdi32 -lcomctl32 -lshell32 -lole32 -loleaut32 -luuid -lwinmm \
 	-ldwmapi -luxtheme -lurlmon -lmfplat -lmfreadwrite -lmfplay \
 	-lmfuuid -lpropsys -lmsimg32 -ladvapi32 -lcomdlg32 -lws2_32 -liphlpapi -lbcrypt
@@ -35,7 +35,7 @@ $(TARGET): $(SOURCE) $(GAPI_SOURCE) $(GAPI_CORE_SOURCE) $(GAPI_HEADER) $(wildcar
 	$(CC) $(SOURCE) $(GAPI_SOURCE) $(GAPI_CORE_SOURCE) $(RESOURCE_OBJECT) $(CFLAGS) $(LDFLAGS) $(LDLIBS) -o $@
 
 $(CAMERA): src/camera_filter.cpp src/camera_frames.h | $(STAGE)
-	$(CXX) -std=c++17 -O2 -Wall -Wextra -Wpedantic -shared -static $< -lstrmiids -lole32 -loleaut32 -luuid -ladvapi32 -o $@
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Wpedantic -shared -static $< -lstrmiids -lole32 -loleaut32 -luuid -ladvapi32 -Wl,--no-insert-timestamp -o $@
 
 clean:
 	$(RM) $(TARGET) $(CAMERA) $(RESOURCE_OBJECT) build/CharterMediaPlayer-1.1.0-Setup.exe

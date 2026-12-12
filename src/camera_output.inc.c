@@ -11,6 +11,27 @@ static BOOL camera_registered(void) {
     return TRUE;
 }
 
+static BOOL locate_camera_library(wchar_t *path, size_t capacity) {
+    DWORD count = GetModuleFileNameW(NULL, path, (DWORD)capacity);
+    if (!count || count >= capacity) return FALSE;
+    wchar_t *name = wcsrchr(path, L'\\');
+    if (!name) return FALSE;
+    ++name;
+    size_t available = capacity - (size_t)(name - path);
+    wchar_t version[65];
+    DWORD version_bytes = sizeof(version);
+    if (RegGetValueW(HKEY_CURRENT_USER, CHARTER_CAMERA_SETTINGS_KEY, L"CameraVersion",
+                     RRF_RT_REG_SZ, NULL, version, &version_bytes) == ERROR_SUCCESS &&
+        wcslen(version) == 64 && wcsspn(version, L"0123456789abcdefABCDEF") == 64 &&
+        swprintf(name, available, L"camera\\%ls\\%ls", version, CHARTER_CAMERA_DLL) >= 0 &&
+        file_exists(path))
+        return TRUE;
+    /* Program-only development builds keep the DLL beside the executable. */
+    if (available < ARRAY_LEN(CHARTER_CAMERA_DLL)) return FALSE;
+    wcscpy(name, CHARTER_CAMERA_DLL);
+    return TRUE;
+}
+
 static HRESULT register_camera(BOOL enabled) {
     if (!enabled) {
         LONG device = RegDeleteTreeW(HKEY_CURRENT_USER, CHARTER_CAMERA_DEVICE_KEY);
@@ -20,12 +41,7 @@ static HRESULT register_camera(BOOL enabled) {
         return S_OK;
     }
     wchar_t path[MAX_PATH * 4];
-    DWORD count = GetModuleFileNameW(NULL, path, ARRAY_LEN(path));
-    if (!count || count >= ARRAY_LEN(path)) return E_FAIL;
-    wchar_t *slash = wcsrchr(path, L'\\');
-    if (!slash || ARRAY_LEN(path) - (size_t)(slash + 1 - path) < ARRAY_LEN(CHARTER_CAMERA_DLL))
-        return E_FAIL;
-    wcscpy(slash + 1, CHARTER_CAMERA_DLL);
+    if (!locate_camera_library(path, ARRAY_LEN(path))) return E_FAIL;
     HMODULE library = LoadLibraryExW(path, NULL,
         LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!library) return HRESULT_FROM_WIN32(GetLastError());
